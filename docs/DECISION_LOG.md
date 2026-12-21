@@ -32,6 +32,23 @@
 ## Earlier candidates
 Python, Rust, Tokio, Clap, Tauri 2, React, TypeScript, Tailwind CSS, SQLite, and OpenAI as provider were earlier proposals, not MVP decisions.
 
+### D-005: Terminal-first multi-agent troubleshooting direction
+- **Status:** APPROVED product direction; prototype implementation is recorded in D-006.
+- **Date:** 2026-12-21.
+- **Context:** Evolve the existing terminal troubleshooting assistant into a visible, coordinated command center while preserving the lightweight PowerShell/Groq security baseline.
+- **Decision:** Product direction includes Agent Zero orchestration, Code Analyst, Runtime Expert, Dependency Agent, Fix Engineer, visible truthful states, and a unified troubleshooting report.
+- **Consequences and risks:** This entry approves the product direction; implementation details and verification are tracked separately in D-006. Preserve PowerShell 5.1, Groq/model, BYOK, no file changes, no automatic commands, and fixed approval-based diagnostics. Live API behavior, latency, and model quality remain unverified.
+- **Approval:** User-approved direction in the multi-agent command-center request.
+
+### D-006: In-process concurrent specialist wave
+- **Status:** APPROVED; implemented and mock-tested as an orchestration prototype.
+- **Date:** 2026-12-21.
+- **Context:** Code Analyst, Runtime Expert, and Dependency Agent can inspect the same supplied problem independently.
+- **Decision:** Local Agent Zero dispatches Code Analyst, Runtime Expert, and Dependency Agent concurrently via a built-in PowerShell runspace pool capped at three, then invokes Fix Engineer once. Agent Zero makes no model call. Specialist and synthesis completion ceilings are 600 and 1,200 tokens respectively; there are at most four request attempts per task.
+- **Consequences and risks:** Parent-owned state collection avoids shared mutable task state. TLS 1.2 is configured once around the specialist wave and restored after cleanup. One or two specialist failures permit synthesis with explicit missing-agent states; zero successes skip synthesis. Timeout/cancellation stop pending pipelines best-effort. Provider behavior, real latency, model access, and output quality remain unverified without a live request.
+- **Verification:** Full mock suite: 42 passed, 0 failed. A barrier test verified the three specialist transports overlap. Failure, timeout, cancellation, cleanup, and request/token ceilings are covered. No live Groq request was made because no API key was available.
+- **Approval:** User's implementation request authorized this prototype.
+
 ## Record template
 ### D-XXX: Short title
 - **Status:** PROPOSED / APPROVED / REJECTED / SUPERSEDED

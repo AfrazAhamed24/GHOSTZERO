@@ -20,6 +20,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ghostzero.ps1
 
 This does not change the machine's persistent policy; a Group Policy may still block it. Supply `GROQ_API_KEY` in the current process or enter the key at the masked prompt. Never put a real key in a command line or source file.
 
+Type `SEND` after reviewing the data notice. Paste the terminal error and optional related code, keeping the original line breaks, then enter `:done` on its own line. Groq requests can take up to 60 seconds; GHOSTZERO does not show a simulated progress bar. Review the returned explanation and suggestions. The optional diagnostics are read-only; press Enter to skip or type `RUN` to approve the displayed diagnostic once.
+
 ## Test
 
 Run the dependency-free checks:

@@ -1,27 +1,33 @@
 # Testing Strategy
 
-**Status: Dependency-free automated checks pass; authenticated Groq behavior is unverified.**
-
-## Command
+## Run the suite
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Invoke-GhostZeroTests.ps1
 ```
 
-The execution-policy override applies to this process only. No persistent policy was changed.
+The execution-policy override is process-only. The suite uses built-in PowerShell/.NET and mocked transports; it does not require a key or make live model requests.
 
-## Latest results
-- **20 passed, 0 failed.**
-- Covers CLI banner, multiline sentinel, request endpoint/model/auth/JSON and non-streaming response, mocked success, HTTP status classification (400, 401, 403, 408, 429, 503), wrapped response status extraction, timeout, connection failure, response-body/credential-like-text suppression, command approval/cancel/allowlist, and an approved read-only diagnostic.
-- TLS 1.2 is enabled for the request only if needed and the original process setting is restored; the request uses PowerShell 5.1 `-UseBasicParsing`.
-- **Live Groq request: SKIPPED** because `GROQ_API_KEY` is absent. Do not treat mocks as provider verification.
-- User reports DNS, TCP/443, and root HTTPS work; the API endpoint, request, auth, and model entitlement remain unverified.
+## Latest verified result
 
-## Failure diagnosis
-Previous behavior returned “Could not reach Groq” for any exception that yielded no extracted status, including local errors and timeouts. That generic classification was defective. The revised path reports only safe exception type, HTTP status, and sanitized category text; it suppresses response bodies, request bodies, headers, and credentials.
+**42 passed, 0 failed.** Live Groq orchestration was blocked because `GROQ_API_KEY` was absent from the process.
 
-The underlying cause of the user's original failure remains unknown until a real authenticated request yields sanitized diagnostics.
+Coverage includes:
+
+- Existing startup, multiline input/sentinel, whitespace and size validation, provider request payload, prompt structure, malformed responses, UTF-8 output, and exact Unicode/multiline text preservation.
+- Existing HTTP/authentication/rate-limit/provider/timeout/network classification, status extraction, suppression of response bodies and credential-like text, and TLS restoration.
+- Three specialist transports reach a barrier concurrently; all specialist states and successful findings are collected, and Fix Engineer receives those findings.
+- Specialist output ceiling of 600 tokens, synthesis ceiling of 1,200, and four request attempts on a normal successful task.
+- One and two specialist failures with explicit missing-agent context; all specialists failing skips synthesis; synthesis failure does not fabricate a final report.
+- Pre-dispatch cancellation, cancellation during dispatched work, wave timeout, pipeline/pool cleanup, TLS restoration, and a successful wave after prior cancel/timeout cleanup.
+- Existing exact approval, cancellation, allowlist enforcement, and read-only diagnostic behavior.
+
+These are mocked orchestration results. They do not establish Groq account entitlement, real model response quality, provider-side concurrency/rate-limit behavior, or live network timeout cancellation. A manual pseudo-terminal attempt ran delayed mock requests and sent the Ctrl+C control character, but the host did not deliver it as a PowerShell console interrupt. The task completed normally and reported four completed agents. This did not validate interactive cancellation or cleanup; a real Windows console Ctrl+C test is still required.
 
 ## Security and side effects
-No key was read, printed, or written. No test logs were written to the workspace. HTTP errors in automated tests are mocked; no model-generated commands run. To perform the live check, run locally in a trusted console with the process key set or use the app's masked prompt. Share only the sanitized result.
 
+Tests use synthetic keys and transports. The key is passed to the provider adapter but must not enter prompt or JSON request body. Workers have no file or command access. No test executes model-generated commands, writes logs, or changes user files. Diagnostic tests exercise only the fixed allowlist and exact approval gate.
+
+## Regression policy
+
+Run the full suite after implementation changes. Add a focused mock regression for each new state transition, error path, or security boundary, then run the full suite again. Report live API checks separately from mocked tests.

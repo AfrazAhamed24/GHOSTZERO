@@ -27,7 +27,7 @@ Do not enable model tools. Treat model suggestions as untrusted; show the exact 
 Request errors are classified by HTTP status, timeout, transport, and local client failure. Diagnostics expose only exception type, status, and sanitized guidance; HTTP response bodies and credential-bearing request material are suppressed. The prior generic network message was a classification defect; the user's original underlying failure remains unverified without an authenticated API request.
 
 ## Storage
-Workspace is approximately 45.1 kB across 14 files at this check. The app and test files total approximately 20.9 kB. Existing PowerShell means no additional runtime/dependency/build install; Groq's remote API adds no local dependency. Existing npm/pnpm caches are not used by this stack and were not cleaned. The project workspace remains well below the 3 GB ceiling.
+Project files total 72,095 bytes (about 72.1 kB) across 15 files at this check, excluding Git metadata. The app and test files total 28,534 bytes. Existing PowerShell means no additional runtime/dependency/build install; Groq's remote API adds no local dependency. Existing npm/pnpm caches are not used by this stack and were not cleaned. The project workspace remains well below the 3 GB ceiling.
 
 ## Open items
 Verify Groq key/account/model/rate access and current price; confirm Windows-only MVP; settle process-only key input and user notice; review command safety; confirm acceptance criteria and 2-hour feasibility. No installation or implementation is approved.

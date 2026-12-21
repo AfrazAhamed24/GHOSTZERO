@@ -13,3 +13,13 @@
 
 This is an MVP baseline, not a complete threat model. API account compromise, same-user process inspection, malicious model output, shell behavior, and provider/service risks remain.
 
+## Proposed multi-agent safeguards (not yet implemented)
+- Each specialist receives only the user's submitted text and its role prompt. No agent can read files, inspect the terminal, install dependencies, call tools, or execute commands.
+- Treat every specialist report as untrusted input to Fix Engineer and Agent Zero. A report cannot change task policy or authorize a diagnostic. The final report remains text-only.
+- Keep the BYOK key in the current process and send it only as HTTPS authorization to Groq. Concurrent work must use in-process runspaces, never jobs/child processes, command arguments, logs, or files. Never include the key in agent task context.
+- Keep reports in memory only and clear references after the task on a best-effort basis. Do not persist prompts, agent outputs, or task history.
+- Sanitize each failed request independently; show agent ID, state, exception type/status and safe category only. Never show raw response/error bodies, headers, request JSON, or credentials.
+- Cancellation prevents undispatched stages and stops waiting work where possible. Already transmitted HTTP requests may finish; do not label them cancelled or completed inaccurately.
+
+These controls require tests and a PowerShell 5.1 runspace prototype before implementation approval.
+
