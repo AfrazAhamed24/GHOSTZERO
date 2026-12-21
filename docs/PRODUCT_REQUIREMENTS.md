@@ -1,6 +1,6 @@
 # Product Requirements
 
-**Status:** The PowerShell 5.1 troubleshooting MVP and Agent Orchestration Prototype are implemented. The terminal coding-agent architecture below is approved; implementation has not started. Live Groq behavior and interactive Ctrl+C cancellation remain unverified.
+**Status:** The PowerShell 5.1 troubleshooting MVP, Agent Orchestration Prototype, and local read-only Phase 2 filesystem adapter are implemented. The GHOST model/tool loop and later coding-agent capabilities remain planned. Live Groq behavior and interactive Ctrl+C cancellation remain unverified.
 
 ## MVP
 A Windows PowerShell 5.1 CLI accepts pasted terminal error text and optional user-provided code, requests an AI explanation from Groq, and displays suggestions without changing files.
@@ -54,8 +54,11 @@ This is the approved target architecture, not a statement of implemented behavio
 - **Skills:** user-selected, reviewed, local instruction-only bundles. They cannot grant permissions or execute code.
 - **Specialist Agents:** future extension for independent engineering subtasks, only after the single-agent workflow works. Existing troubleshooting specialists remain a separate implemented capability and are not coding-agent workers.
 
+### Phase 2 implementation status
+The local read-only Filesystem Adapter and Phase 2.1 handle-based workspace hardening are implemented in `ghostzero.filesystem.ps1` and loaded by `ghostzero.ps1`. It exposes explicit workspace selection, bounded listing, eligible file reads, and literal text search for local callers. It supports fixed local NTFS volumes only and uses a pinned workspace directory handle plus handle-relative child traversal; it has no path-based fallback. It has no Groq/API integration and is not connected to a GHOST model/tool-request loop. Directory/file exclusions and context/action budgets are enforced locally; see `SYSTEM_ARCHITECTURE.md` and `CURRENT_STATUS.md`.
+
 ### Workspace and filesystem limits
-The user explicitly selects the project directory for each task. Canonicalize the workspace and every candidate path using Windows path semantics; allow only relative paths contained within the canonical root. Reject traversal and reparse points (including symlinks and junctions) at every path component. Revalidate path containment and reparse-point status immediately before opening or modifying a file; fail closed if safe validation cannot be established.
+The user explicitly selects the project directory for each task. In the implemented adapter, qualify a fixed local NTFS volume, open the volume root, and pin the selected workspace directory by handle and file identity for the task. Accept only relative request paths; traverse one component at a time relative to validated parent handles. Reject traversal, symlinks, junctions/reparse points, and files with multiple hard links; compare opened child identities against enumerated identities. Fail closed on unsupported volumes, native errors, and identity mismatches. Do not claim snapshot consistency for concurrent in-place writes or protection against privileged filesystem interference.
 
 Approved initial limits: 200 entries per directory listing; maximum requested listing depth 3; 1 MiB per file; 16 KiB of extracted text per file; 20 files and 48,000 characters of project context per model request. Reserve no more than 12,000 estimated input tokens and 2,000 output tokens per request. Character-based token estimates are approximate; stop and ask to narrow context when a limit is reached. Exclude VCS metadata, dependency/generated directories, binaries, and common credential-file names by default. Never send credentials or private keys to Groq.
 
@@ -79,5 +82,5 @@ Hard ceiling: eight model calls per task, not a target. No automatic retries or 
 Skills use a local `skill.json` manifest and `instructions.md`, parsed with built-in PowerShell/.NET facilities. Only explicitly selected, reviewed instruction files load; each is limited to 16 KiB. No executable hooks or permission declarations are allowed. Treat repository, skill, model, and process output as untrusted; prompt injection cannot change AGENTZERO policy. Keep BYOK secrets out of prompts, skills, logs, files, and child-process environments. Keep task content in memory except bounded recovery snapshots.
 
 ## Data handling and preserved MVP behavior
-The existing troubleshooting MVP continues to disclose that pasted content is sent to Groq, request users to remove sensitive content, and keep no prompt/response history. Its fixed read-only diagnostic allowlist and one-time `RUN` approval remain unchanged. The new coding-agent capabilities are not implemented and must not be described as available until delivered and tested.
+The existing troubleshooting MVP continues to disclose that pasted content is sent to Groq, request users to remove sensitive content, and keep no prompt/response history. Its fixed read-only diagnostic allowlist and one-time `RUN` approval remain unchanged. Phase 2's filesystem adapter is local and is not connected to Groq. The GHOST model/tool loop, editing, process execution, verification, skills, and coding specialists are not implemented and must not be described as available until delivered and tested.
 

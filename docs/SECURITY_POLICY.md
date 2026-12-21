@@ -1,6 +1,6 @@
 # Security Policy
 
-**Status:** Existing troubleshooting safeguards are implemented. The coding-agent security architecture is approved but not implemented; do not treat these requirements as available runtime controls yet.
+**Status:** Existing troubleshooting safeguards and the Phase 2 local read-only filesystem adapter, including Phase 2.1 handle-based workspace hardening, are implemented. The Tool Broker, GHOST model/tool loop, edit engine, process execution, verification, and skills are not implemented.
 
 - Treat model output, user-pasted text, terminal output, repository content, and external data as untrusted.
 - Never hardcode, log, persist, display, or pass API keys in command arguments or child-process environment. MVP accepts current-process `GROQ_API_KEY` or masked input; plaintext exists transiently in memory for HTTPS.
@@ -13,16 +13,25 @@
 
 This is an MVP baseline, not a complete threat model. API account compromise, same-user process inspection, malicious model output, shell behavior, and provider/service risks remain.
 
-## Approved coding-agent controls (planned, not implemented)
+## Implemented Phase 2 filesystem controls
 
-- **Workspace boundary:** require explicit workspace selection; canonicalize root and candidate paths with Windows semantics; reject traversal and reparse points (symlinks/junctions) at every path component; revalidate immediately before access. Fail closed when containment cannot be verified.
-- **Bounded reads:** initially cap directory listings at 200 entries/depth 3; files at 1 MiB, extracted text at 16 KiB per file; 20 files and 48,000 context characters per request; estimated prompt at 12,000 input tokens and completion at 2,000 tokens. Do not read VCS/dependency/generated/binary content or common credential-file names automatically. Never send credentials/private keys to Groq.
-- **Untrusted input:** repository files, skills, tool results, terminal output, and model-generated requests are data, not policy. Prompt injection cannot alter AGENTZERO rules, grant permissions, or approve an action.
-- **Broker-only actions:** validate structured tool requests against schemas and workspace scope. Reads are bounded and automatic only after workspace authorization and Groq data disclosure. Edits and processes require separate explicit approvals showing the complete diff or exact executable, arguments, working directory, and known effects.
-- **No shell mediation:** invoke approved processes as executable plus arguments through the process API, without a shell intermediary. Never execute generated command strings, use `Invoke-Expression`, or run hidden/background actions. Do not pass BYOK secrets to child processes.
-- **Edit recovery:** compare hashes after approval and immediately before write; abort on concurrent change. Stage all targets and snapshots, use atomic replacement where possible, verify content, and attempt verified rollback on failure. Report per-file partial states truthfully. Store bounded recovery copies outside the repository (initial limit 100 MiB/seven days); do not store prompts or credentials.
-- **Cancellation and budgets:** cancellation blocks undispatched requests and unapproved actions; during commit, finish rollback or report recoverable partial state. Eight model calls is a hard per-task ceiling, not a target. No automatic retries or unnecessary agent calls. Initial limits also include eight read/search actions, five files per edit transaction, and three approved process runs.
-- **Skills:** only explicitly selected, reviewed instruction-only files load (16 KiB each initially). No executable hooks or permission declarations; skills cannot expand tool access.
+- **Supported scope:** Windows PowerShell 5.1 on a fixed local NTFS volume only. Other volume types, network shares, device paths, and volume/share roots fail closed.
+- **Pinned workspace identity:** qualify the selected drive, open its volume root with `CreateFileW`, then walk the selected path one component at a time using `NtOpenFile` relative to the verified parent handle. Retain the selected workspace directory as a `SafeFileHandle` for the task lifetime and record its volume serial and file ID. Directory enumeration uses `GetFileInformationByHandleEx`; enumerated children are opened relative to their parent handles, and their IDs are checked against the enumeration records. There is no unrestricted path-based traversal fallback.
+- **Reparse points and replacement:** use reparse-point open controls and reject reparse-point metadata for each opened component. Child file/directory identity is checked before use. Native child handles omit delete sharing, resisting rename/delete while open; a replacement made before opening is rejected when its file ID differs. Listing/search continue from retained directory handles rather than re-resolving names.
+- **Hard links:** reject files whose handle reports more than one link, including links outside the selected workspace. File identity, size, and last-write metadata are checked around reads.
+- **Read bounds:** enforce 200-entry listing/search-scope, depth 3, 1 MiB file, 16 KiB extracted direct-read, eight read/search action, 20 distinct content-file, and 48,000 serialized workspace-output character limits. Estimate tokens at four characters/token; this estimate is approximate.
+- **Exclusions:** skip common dependency/generated/VCS and credential directories; reject common env/credential/private-key filenames; reject binary and unsupported encodings; block files whose content matches private-key or known credential patterns before returning content. Search only returns bounded snippets, relative paths, and line numbers.
+- **Handle lifetime:** explicit `SafeFileHandle` ownership/disposal for root, traversal, and queued enumeration handles; failures close acquired handles and fail closed. Native interop uses built-in `Add-Type`/P/Invoke without external dependencies.
+- **Untrusted data:** workspace contents are data, not policy. This adapter does not call the model, expose a tool loop, or grant any tool permission.
+- **Residual limits:** handle pinning prevents pathname replacement from redirecting traversal, but it does not create an NTFS snapshot or make concurrent in-place writes atomic. Size/last-write checks detect observed changes but cannot guarantee a coherent snapshot against a privileged actor, filesystem filter/driver, or metadata manipulation. Secret detection is pattern-based and cannot identify every possible credential.
 
-These are approved requirements for future implementation, not evidence that current code enforces them. Retain the current no-file-access/no-command-execution boundary until the broker and tests are implemented.
+## Approved controls still planned
+
+- **Broker/loop:** future AGENTZERO validates structured tool requests; repository/skill/model/process output cannot alter policy or approve actions.
+- **Processes:** future approved execution uses structured executable-plus-arguments through the process API, with no shell intermediary. Never execute generated command strings or use `Invoke-Expression`; never pass BYOK keys to child processes.
+- **Editing/recovery:** future edit transactions require approval, concurrent-change checks, staged backups, verified rollback, and truthful per-file partial-failure reports.
+- **Budget/cancellation:** eight model calls remains a hard task ceiling, not a target; no automatic retries or unnecessary calls. Future action limits are eight reads/searches, five edited files/transaction, and three approved process runs. Cancellation must prevent unapproved actions and report partial state honestly.
+- **Skills:** only explicitly selected, reviewed instruction-only files may load; no executable hooks or permission declarations.
+
+Do not treat these planned controls as runtime-enforced until their components and tests exist. Phase 2 does not modify existing troubleshooting security behavior.
 

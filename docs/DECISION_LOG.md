@@ -50,14 +50,33 @@ Python, Rust, Tokio, Clap, Tauri 2, React, TypeScript, Tailwind CSS, SQLite, and
 - **Approval:** User's implementation request authorized this prototype.
 
 ### D-007: Terminal coding-agent architecture
-- **Status:** APPROVED architecture; implementation not started.
+- **Status:** APPROVED architecture; Phase 2.1 filesystem foundation implemented; remaining components not started.
 - **Date:** 2026-12-21.
 - **Context:** The existing troubleshooting assistant and orchestration prototype are not a coding agent. The product direction is a terminal-first coding environment while preserving those existing capabilities.
 - **Decision:** Approve GHOST as the user-facing coding agent, deterministic AGENTZERO policy/task controller, bounded Filesystem Adapter, Tool Broker, diff-based Edit Engine, approved Verification Engine, local reviewed instruction-only Skills, and later specialist coding agents after the single-agent workflow works.
-- **Security requirements:** Explicit workspace selection; Windows path canonicalization, rejection of traversal/reparse points, and access-time revalidation. Multi-file edits require staged/verified recovery and truthful partial-failure reporting. Process execution uses structured executable-plus-arguments with no shell intermediary. Eight model calls is a hard task ceiling, not a target; no automatic retries or unnecessary agent calls.
+- **Security requirements:** Explicit workspace selection; Windows path canonicalization, rejection of traversal/reparse points and multiply hard-linked files, and access-time revalidation. Multi-file edits require staged/verified recovery and truthful partial-failure reporting. Process execution uses structured executable-plus-arguments with no shell intermediary. Eight model calls is a hard task ceiling, not a target; no automatic retries or unnecessary agent calls.
 - **Initial limits:** 200 directory entries/listing, depth 3, 1 MiB/file, 16 KiB extracted text/file, 20 files and 48,000 context characters/request, 12,000 estimated input tokens and 2,000 output tokens/request; eight read/search actions, five files/edit transaction, three process runs/task; recovery 100 MiB/seven days. Token estimation is approximate.
-- **Consequences and risks:** Preserve current troubleshooting MVP and four-request orchestration prototype; the new architecture is planned, not implemented. Keep PowerShell 5.1 and Groq; no database, Docker, infrastructure, Rust migration, or new dependency is approved. Continue to enforce the 3 GB total storage ceiling.
+- **Consequences and risks:** Preserve current troubleshooting MVP and four-request orchestration prototype. Phase 2.1's local filesystem foundation is implemented; the GHOST model/tool loop and remaining coding-agent components are planned, not implemented. Keep PowerShell 5.1 and Groq; no database, Docker, infrastructure, Rust migration, or new dependency is approved. Continue to enforce the 3 GB total storage ceiling.
 - **Approval:** User-approved Phase 1 architecture and security adjustments, 2026-12-21.
+
+### D-008: Bounded local filesystem adapter
+- **Status:** APPROVED and implemented as the initial Phase 2 adapter; its path-based traversal is superseded by D-009.
+- **Date:** 2026-12-21.
+- **Context:** The approved coding-agent architecture requires project inspection while preserving the existing troubleshooting MVP and security boundaries.
+- **Decision:** Add a PowerShell 5.1 local-only adapter for explicit workspace selection, bounded directory listing, eligible text reads, and literal search. Integrate by loading the adapter from the existing script without changing the Groq request path. The original path-based traversal was replaced by the handle-based design in D-009.
+- **Security and limits:** One fixed active workspace; Windows path containment; reject traversal, device paths, symlinks/junctions/reparse points, and files with multiple hard links. Exclude VCS/build/dependency and common sensitive paths; reject binary/unsupported encodings and credential-pattern content. Enforce 200 entries, depth 3, 1 MiB/file, 16 KiB direct-read text, eight read/search actions, 20 distinct content files, 48,000 output-context characters (approximately 12,000 tokens), and 100 search results. D-009 records the current handle-based containment guarantees.
+- **Consequences and risks:** Adapter is local and read-only; it does not call Groq, feed a model, edit files, or run processes. Pattern-based credential detection can have false positives and cannot guarantee detection of every secret. Further model/tool integration requires later approval.
+- **Verification:** Initial adapter verification on Windows PowerShell 5.1.26100.4652: filesystem suite 30 passed, 0 failed, 0 skipped; existing regression suite 42 passed, 0 failed. Current handle-based verification is recorded under D-009. No live API call or new dependency.
+- **Approval:** User's Phase 2 implementation request, 2026-12-21.
+
+### D-009: Handle-based workspace identity
+- **Status:** APPROVED and implemented as Phase 2.1; local read-only access only.
+- **Date:** 2026-12-21.
+- **Context:** Path validation followed by path-based enumeration could resolve a replaced directory after validation, allowing workspace identity to change during a task.
+- **Decision:** Support only fixed local NTFS volumes in Windows PowerShell 5.1. Open the volume root with `CreateFileW`, open path components with `NtOpenFile` relative to verified parent handles, retain the selected workspace root as a `SafeFileHandle`, and enumerate directories with `GetFileInformationByHandleEx`. Compare opened child file IDs with enumerated IDs. Use reparse-point open controls, reject reparse points and files with multiple hard links, fail closed on unsupported volumes/native errors, and do not provide path-based fallback traversal.
+- **Consequences and limitations:** Root identity remains pinned for the task, and pathname replacement cannot redirect enumeration or reads. This is not a filesystem snapshot; concurrent in-place writes are checked by size/last-write metadata but do not have a guaranteed point-in-time view. Privileged filesystem filters/drivers and metadata manipulation are outside the guarantee. No external dependency or Groq/model integration is added.
+- **Verification:** Windows PowerShell 5.1.26100.4652, both 64-bit and 32-bit: filesystem suite 42 passed, 0 failed, 0 skipped; existing regression suite 42 passed, 0 failed. Deterministic tests cover root/directory/file replacement, junction/symlink substitution, search replacement, post-open file rename, hard links, handle cleanup, repeated and multi-buffer enumeration, and the exact entry boundary. No Groq/API calls were made.
+- **Approval:** User's Phase 2.1 Handle-Based Workspace Security implementation request, 2026-12-21.
 
 ## Record template
 ### D-XXX: Short title
