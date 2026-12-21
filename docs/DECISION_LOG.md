@@ -50,14 +50,23 @@ Python, Rust, Tokio, Clap, Tauri 2, React, TypeScript, Tailwind CSS, SQLite, and
 - **Approval:** User's implementation request authorized this prototype.
 
 ### D-007: Terminal coding-agent architecture
-- **Status:** APPROVED architecture; Phase 2.1 filesystem foundation implemented; remaining components not started.
+- **Status:** APPROVED architecture; Phase 2.1 filesystem foundation and Phase 3 read-only agent loop implemented; later components not started.
 - **Date:** 2026-12-21.
 - **Context:** The existing troubleshooting assistant and orchestration prototype are not a coding agent. The product direction is a terminal-first coding environment while preserving those existing capabilities.
 - **Decision:** Approve GHOST as the user-facing coding agent, deterministic AGENTZERO policy/task controller, bounded Filesystem Adapter, Tool Broker, diff-based Edit Engine, approved Verification Engine, local reviewed instruction-only Skills, and later specialist coding agents after the single-agent workflow works.
 - **Security requirements:** Explicit workspace selection; Windows path canonicalization, rejection of traversal/reparse points and multiply hard-linked files, and access-time revalidation. Multi-file edits require staged/verified recovery and truthful partial-failure reporting. Process execution uses structured executable-plus-arguments with no shell intermediary. Eight model calls is a hard task ceiling, not a target; no automatic retries or unnecessary agent calls.
 - **Initial limits:** 200 directory entries/listing, depth 3, 1 MiB/file, 16 KiB extracted text/file, 20 files and 48,000 context characters/request, 12,000 estimated input tokens and 2,000 output tokens/request; eight read/search actions, five files/edit transaction, three process runs/task; recovery 100 MiB/seven days. Token estimation is approximate.
-- **Consequences and risks:** Preserve current troubleshooting MVP and four-request orchestration prototype. Phase 2.1's local filesystem foundation is implemented; the GHOST model/tool loop and remaining coding-agent components are planned, not implemented. Keep PowerShell 5.1 and Groq; no database, Docker, infrastructure, Rust migration, or new dependency is approved. Continue to enforce the 3 GB total storage ceiling.
+- **Consequences and risks:** Preserve current troubleshooting MVP and four-request orchestration prototype. Phase 2.1's local filesystem foundation and Phase 3's read-only GHOST model/tool loop are implemented; editing, process execution, verification, skills, and coding-specialist agents remain planned. Keep PowerShell 5.1 and Groq; no database, Docker, infrastructure, Rust migration, or new dependency is approved. Continue to enforce the 3 GB total storage ceiling.
 - **Approval:** User-approved Phase 1 architecture and security adjustments, 2026-12-21.
+
+### D-010: Read-only GHOST model/tool execution loop
+- **Status:** APPROVED and implemented as Phase 3; read-only capabilities only.
+- **Context:** The filesystem adapter alone did not provide a genuine project-aware agent, while a model must not control filesystem or execution permissions directly.
+- **Decision:** Preserve the existing Groq transport and troubleshooting wrapper; add structured tool calls for only `list_files`, `read_file`, and `search_files`. AGENTZERO validates state transitions, exact schemas, relative paths, and budgets before dispatching through the Phase 2.1 adapter. The CLI requires disclosure and exact `SEND` approval before submitting task/tool content.
+- **Limits and security:** Maximum eight model requests, eight filesystem actions, 12,000-token approximate input context (48,000 serialized characters), and 1,800 output tokens/request. No automatic retries. Tool output is untrusted. No edit, process, build/test, dependency, Git, skill, or specialist coding-agent capability.
+- **Consequences and risks:** The default CLI entry starts GHOST; `-Mode Troubleshoot` retains the earlier troubleshooting MVP. This phase does not verify live Groq support, model behavior, or interactive Ctrl+C delivery. The existing pinned-handle adapter remains the sole filesystem boundary.
+- **Verification:** Agent suite: 28 passed, 0 failed; filesystem suite: 44 passed, 0 failed, 0 skipped; troubleshooting/orchestration suite: 42 passed, 0 failed. All ran in both 32-bit and 64-bit Windows PowerShell 5.1. No live Groq request or dependency installation.
+- **Approval:** User's Phase 3 implementation request.
 
 ### D-008: Bounded local filesystem adapter
 - **Status:** APPROVED and implemented as the initial Phase 2 adapter; its path-based traversal is superseded by D-009.

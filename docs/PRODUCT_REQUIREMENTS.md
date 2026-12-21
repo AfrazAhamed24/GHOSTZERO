@@ -1,6 +1,6 @@
 # Product Requirements
 
-**Status:** The PowerShell 5.1 troubleshooting MVP, Agent Orchestration Prototype, and local read-only Phase 2 filesystem adapter are implemented. The GHOST model/tool loop and later coding-agent capabilities remain planned. Live Groq behavior and interactive Ctrl+C cancellation remain unverified.
+**Status:** The PowerShell 5.1 troubleshooting MVP, Agent Orchestration Prototype, local read-only Phase 2.1 filesystem adapter, and Phase 3 GHOST read-only model/tool loop are implemented. Live Groq tool-calling behavior and interactive Ctrl+C cancellation remain unverified.
 
 ## MVP
 A Windows PowerShell 5.1 CLI accepts pasted terminal error text and optional user-provided code, requests an AI explanation from Groq, and displays suggestions without changing files.
@@ -9,7 +9,7 @@ A Windows PowerShell 5.1 CLI accepts pasted terminal error text and optional use
 - Groq is the first and only MVP provider.
 - Use the direct HTTPS Chat Completions API at `https://api.groq.com/openai/v1/chat/completions`, via built-in PowerShell commands. No SDK/dependencies.
 - Model: `openai/gpt-oss-120b`; verify access using the user's own key when available.
-- Use Bearer auth, JSON messages, non-streaming responses. Do not enable tools or server-side code execution.
+- Use Bearer auth, JSON messages, and non-streaming responses. Troubleshooting mode does not enable tools or server-side code execution; Phase 3's separate GHOST mode sends only client-side read-only tool definitions.
 - Keep provider-specific request/response mapping behind a small adapter boundary.
 
 ### BYOK
@@ -43,7 +43,7 @@ Desktop, database, Docker, local LLM, multi-agent, file editing, automatic termi
 
 ## Approved coding-agent architecture
 
-This is the approved target architecture, not a statement of implemented behavior. Keep the existing PowerShell 5.1, direct Groq integration, BYOK handling, troubleshooting MVP, and Agent Orchestration Prototype as the foundation and regression baseline.
+This is the approved architecture. The Phase 2 and Phase 3 sections below identify which parts are implemented; later capabilities remain planned. Keep the existing PowerShell 5.1, direct Groq integration, BYOK handling, troubleshooting MVP, and Agent Orchestration Prototype as the foundation and regression baseline.
 
 - **GHOST:** user-facing terminal coding agent. It reasons over the request and bounded project context and requests structured tool actions.
 - **AGENTZERO:** deterministic task-state and policy controller. It validates every request and owns task limits, permissions, approvals, cancellation, and truthful results. It makes no model call of its own.
@@ -55,7 +55,14 @@ This is the approved target architecture, not a statement of implemented behavio
 - **Specialist Agents:** future extension for independent engineering subtasks, only after the single-agent workflow works. Existing troubleshooting specialists remain a separate implemented capability and are not coding-agent workers.
 
 ### Phase 2 implementation status
-The local read-only Filesystem Adapter and Phase 2.1 handle-based workspace hardening are implemented in `ghostzero.filesystem.ps1` and loaded by `ghostzero.ps1`. It exposes explicit workspace selection, bounded listing, eligible file reads, and literal text search for local callers. It supports fixed local NTFS volumes only and uses a pinned workspace directory handle plus handle-relative child traversal; it has no path-based fallback. It has no Groq/API integration and is not connected to a GHOST model/tool-request loop. Directory/file exclusions and context/action budgets are enforced locally; see `SYSTEM_ARCHITECTURE.md` and `CURRENT_STATUS.md`.
+The local read-only Filesystem Adapter and Phase 2.1 handle-based workspace hardening are implemented in `ghostzero.filesystem.ps1` and loaded by `ghostzero.ps1`. It exposes explicit workspace selection, bounded listing, eligible file reads, and literal text search. It supports fixed local NTFS volumes only and uses a pinned workspace directory handle plus handle-relative child traversal; it has no path-based fallback. Directory/file exclusions and context/action budgets are enforced locally; see `SYSTEM_ARCHITECTURE.md` and `CURRENT_STATUS.md`.
+
+### Phase 3 implementation status
+The default CLI flow selects a workspace, explains that user task text and selected tool results will be sent to Groq, and requires exact `SEND` approval before requesting the BYOK key or calling the model. The Groq adapter supports structured tool calls while retaining `Invoke-GroqAnalysis` for the troubleshooting MVP and orchestration prototype. GHOST can call only the existing list/read/search adapter functions. AGENTZERO validates tool identifiers, names, exact JSON argument schemas/types, relative paths, budgets, and state transitions; it returns adapter results to GHOST for further model reasoning. There are no automatic retries.
+
+Implemented task ceilings: eight Groq model requests, eight filesystem actions, 12,000-token approximate serialized input limit (also capped at 48,000 JSON characters), and 1,800 output tokens per request. Filesystem-level limits and exclusions remain unchanged. The loop has no file editing, file creation/deletion, shell or process execution, test/build execution, dependency installation, Git automation, skills, or specialist coding agents. The troubleshooting interface remains available with `-Mode Troubleshoot`.
+
+Phase 3 automated tests use mocked transport and do not require a live Groq key. Live API behavior remains opt-in and unverified.
 
 ### Workspace and filesystem limits
 The user explicitly selects the project directory for each task. In the implemented adapter, qualify a fixed local NTFS volume, open the volume root, and pin the selected workspace directory by handle and file identity for the task. Accept only relative request paths; traverse one component at a time relative to validated parent handles. Reject traversal, symlinks, junctions/reparse points, and files with multiple hard links; compare opened child identities against enumerated identities. Fail closed on unsupported volumes, native errors, and identity mismatches. Do not claim snapshot consistency for concurrent in-place writes or protection against privileged filesystem interference.
@@ -82,5 +89,5 @@ Hard ceiling: eight model calls per task, not a target. No automatic retries or 
 Skills use a local `skill.json` manifest and `instructions.md`, parsed with built-in PowerShell/.NET facilities. Only explicitly selected, reviewed instruction files load; each is limited to 16 KiB. No executable hooks or permission declarations are allowed. Treat repository, skill, model, and process output as untrusted; prompt injection cannot change AGENTZERO policy. Keep BYOK secrets out of prompts, skills, logs, files, and child-process environments. Keep task content in memory except bounded recovery snapshots.
 
 ## Data handling and preserved MVP behavior
-The existing troubleshooting MVP continues to disclose that pasted content is sent to Groq, request users to remove sensitive content, and keep no prompt/response history. Its fixed read-only diagnostic allowlist and one-time `RUN` approval remain unchanged. Phase 2's filesystem adapter is local and is not connected to Groq. The GHOST model/tool loop, editing, process execution, verification, skills, and coding specialists are not implemented and must not be described as available until delivered and tested.
+The existing troubleshooting MVP continues to disclose that pasted content is sent to Groq, request users to remove sensitive content, and keep no prompt/response history. Its fixed read-only diagnostic allowlist and one-time `RUN` approval remain unchanged. The GHOST model/tool loop is implemented as a read-only project inspector. Editing, process execution, verification, skills, and coding-specialist agents remain unimplemented and must not be described as available.
 

@@ -1119,10 +1119,13 @@ function Test-GhostWorkspaceSensitiveContent {
     if ($Text -match '(?im)-----BEGIN (?:(?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?)-----') {
         return $true
     }
-    if ($Text -match '(?im)^\s*["'']?(?:password|passwd|secret|client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|connectionstring|private[_-]?key)["'']?\s*[:=]\s*(?:"[^"\r\n]+"|''[^''\r\n]+''|[A-Za-z0-9_+/=-]{8,})') {
+    if ($Text -match '(?im)(?:^|[;,\s{?&])["'']?(?:password|passwd|pwd|secret|client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|connectionstring|private[_-]?key|database[_-]?url|db[_-]?url|mongo(?:db)?[_-]?(?:url|uri)|redis[_-]?url|jdbc[_-]?url|user[_\s-]*id|uid)["'']?\s*[:=]\s*(?:"[^"\r\n]+"|''[^''\r\n]+''|[^\s,;}]+)') {
         return $true
     }
-    if ($Text -match '(?i)\b(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})\b') {
+    if ($Text -match '(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^@\s/]+@') {
+        return $true
+    }
+    if ($Text -match '(?i)\b(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gsk_[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,})\b') {
         return $true
     }
     if ($Text -match '(?im)^\s*(?:GROQ_API_KEY|AWS_SECRET_ACCESS_KEY|AWS_ACCESS_KEY_ID|AZURE_CLIENT_SECRET|GOOGLE_APPLICATION_CREDENTIALS)\s*=\s*(?:"[^"\r\n]+"|''[^''\r\n]+''|[A-Za-z0-9_+/=-]{8,})') {
