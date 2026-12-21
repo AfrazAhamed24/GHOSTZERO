@@ -1,6 +1,6 @@
 # Product Requirements
 
-**Status: Iterations 1–3 are implemented in the single-request CLI. Terminal-first multi-agent troubleshooting is an approved product direction; the architecture in this document is PROPOSED and not implemented.**
+**Status:** The PowerShell 5.1 troubleshooting MVP and Agent Orchestration Prototype are implemented. The terminal coding-agent architecture below is approved; implementation has not started. Live Groq behavior and interactive Ctrl+C cancellation remain unverified.
 
 ## MVP
 A Windows PowerShell 5.1 CLI accepts pasted terminal error text and optional user-provided code, requests an AI explanation from Groq, and displays suggestions without changing files.
@@ -41,31 +41,43 @@ Paste a missing `settings.json` error and the line `$config = Get-Content .\sett
 ## Excluded from the current single-request MVP
 Desktop, database, Docker, local LLM, multi-agent, file editing, automatic terminal capture, persistent history, Git automation, SDKs, and additional MVP providers.
 
-## Approved next product direction: multi-agent troubleshooting CLI
+## Approved coding-agent architecture
 
-The next product milestone evolves the existing CLI into a real multi-agent troubleshooting command center. It keeps PowerShell 5.1, Groq, the approved model, BYOK, text-only suggestions, and the fixed approval-based diagnostics. It does not add a GUI, database, tools, file access, or command execution.
+This is the approved target architecture, not a statement of implemented behavior. Keep the existing PowerShell 5.1, direct Groq integration, BYOK handling, troubleshooting MVP, and Agent Orchestration Prototype as the foundation and regression baseline.
 
-### Proposed responsibilities and contracts
-- **Agent Zero (local orchestrator):** owns the task state and original user input, dispatches work, records actual agent outcomes, and assembles the final view. It is deterministic application code and does not need a separate model call.
-- **Code Analyst:** reports language/context signals, error meaning, evidence in the supplied text, and unknowns.
-- **Runtime Expert:** reports runtime, environment, configuration, and execution hypotheses grounded in supplied text; it does not inspect the machine.
-- **Dependency Agent:** reports package/version/dependency evidence and safe verification guidance from supplied text; it does not inspect manifests or install anything.
-- **Fix Engineer:** reviews the original input and completed specialist reports, reconciles conflicts, states confidence and risks, and returns the existing troubleshooting sections plus optional code text. It never edits files or runs commands.
+- **GHOST:** user-facing terminal coding agent. It reasons over the request and bounded project context and requests structured tool actions.
+- **AGENTZERO:** deterministic task-state and policy controller. It validates every request and owns task limits, permissions, approvals, cancellation, and truthful results. It makes no model call of its own.
+- **Filesystem Adapter:** accesses only an explicitly selected workspace, with bounded listing, search, and text reads.
+- **Tool Broker:** validates tool schemas and permissions and mediates every side effect.
+- **Edit Engine:** produces diffs and applies only explicitly approved edits, with verified recovery and truthful partial-failure reporting.
+- **Verification Engine:** runs approved test/build processes and returns bounded, untrusted output to GHOST.
+- **Skills:** user-selected, reviewed, local instruction-only bundles. They cannot grant permissions or execute code.
+- **Specialist Agents:** future extension for independent engineering subtasks, only after the single-agent workflow works. Existing troubleshooting specialists remain a separate implemented capability and are not coding-agent workers.
 
-For consistent handoffs, specialist reports should use plain-text headings `Evidence`, `Findings`, `Unknowns`, and `Risks`. They receive the same untrusted original input and cannot call tools. The Fix Engineer receives that input plus only completed specialist reports and explicit failed/skipped status metadata. The final answer retains Error explanation, Root cause, Likely causes, Recommended fixes, and Optional corrected code/diff.
+### Workspace and filesystem limits
+The user explicitly selects the project directory for each task. Canonicalize the workspace and every candidate path using Windows path semantics; allow only relative paths contained within the canonical root. Reject traversal and reparse points (including symlinks and junctions) at every path component. Revalidate path containment and reparse-point status immediately before opening or modifying a file; fail closed if safe validation cannot be established.
 
-### Proposed orchestration
-Agent Zero starts the three independent specialist requests concurrently in in-process PowerShell runspaces. Once all settle, it starts one Fix Engineer request. Agent Zero validates outcome states and presents the Fix Engineer result with a compact state summary. This is four model requests per task, with two latency waves; it avoids a separate Agent Zero planning/consolidation request. A sequential fallback or a different runspace strategy remains pending a Windows PowerShell 5.1 prototype.
+Approved initial limits: 200 entries per directory listing; maximum requested listing depth 3; 1 MiB per file; 16 KiB of extracted text per file; 20 files and 48,000 characters of project context per model request. Reserve no more than 12,000 estimated input tokens and 2,000 output tokens per request. Character-based token estimates are approximate; stop and ask to narrow context when a limit is reached. Exclude VCS metadata, dependency/generated directories, binaries, and common credential-file names by default. Never send credentials or private keys to Groq.
 
-Every agent starts `IDLE`, becomes `RUNNING` only when dispatched, then becomes `COMPLETED` only after a valid nonempty response, or `FAILED` on sanitized request/response failure. `SKIPPED` means no request was dispatched (for example, cancellation); it must never imply completion. The Fix Engineer is skipped if no specialist completed. Partial specialist failure may proceed with available reports only if the final answer clearly discloses missing agents. Final synthesis failure must be shown as `FAILED`, not replaced with fabricated results.
+### Tool permissions and execution
+- Within the selected workspace, bounded directory listing, search, and eligible text-file reads may run automatically after the user authorizes the workspace and is told that submitted context is sent to Groq.
+- GHOST may propose a patch or a process invocation. Show the complete diff or exact executable, argument list, working directory, and known effects for explicit per-action approval.
+- Execute approved processes as structured executable-plus-arguments requests through the process API, with no shell intermediary. Do not evaluate model-generated command strings, use `Invoke-Expression`, or run hidden/background commands.
+- Never execute unapproved model output, privilege elevation, arbitrary downloads/network actions, dependency installation, or system configuration changes. Skills do not alter this policy.
 
-The task-level Agent Zero state is `RUNNING` while coordinating, `COMPLETED` after it presents either a valid consolidated report or an explicit truthful failure summary, and `FAILED` only if the controller cannot present a valid outcome. Fix Engineer state reflects its own request and validation. A completed task may therefore contain a failed specialist, which must remain visible.
+### Editing, verification, and recovery
+Generate and display unified diffs. Hash target contents before approval; re-read and compare immediately before application, aborting on concurrent changes. Stage all target files and recovery copies before applying. Apply each replacement atomically where possible; verify resulting content. If any file fails, attempt rollback and verify restored hashes. Report the actual state per file; never claim full rollback without verification. Retain bounded recovery snapshots outside the repository (initial cap: 100 MiB, seven days). Cancellation before commit discards staging; during commit it must finish rollback or report a recoverable partial state.
 
-### API and latency budget (proposal)
-The three specialist prompts repeat the input, so input tokens are sent about three times; synthesis adds the specialist outputs and original context. Proposed output caps are 600 tokens per specialist and 1,200 for Fix Engineer (up to 3,000 generated tokens versus the current 1,800 cap). With the current 60-second per-request timeout, concurrent specialists plus synthesis have a nominal worst-case of about 120 seconds plus overhead; sequential execution could approach 240 seconds. These are configured ceilings, not expected latency or billing estimates. Rate limits and account usage need live-key validation.
+Run each test/build process only after explicit approval of its exact structured invocation. Limit process output and duration; return output to GHOST as untrusted data. Do not claim verification succeeded unless the process result supports it.
 
-### Command-center interaction
-Show actual Agent Zero and agent state transitions without animation. Use restrained terminal styling and plain-text fallback. Report a specialist as complete only after response validation. After one result, offer a simple `Analyze another issue?` interaction without writing history; session-key lifetime and user opt-out behavior need validation.
+### Agent loop and resource budgets
+`User Request → GHOST → structured Tool Request → AGENTZERO validation/state transition → Tool Broker → Tool Result → GHOST → Final Response`
 
-Terminal colors should be optional cyan/purple accents on the user's existing terminal background. GHOSTZERO should not set or alter terminal background/theme; use clear text labels and spacing when color is unavailable or output is redirected. Avoid decorative ASCII art.
+Hard ceiling: eight model calls per task, not a target. No automatic retries or unnecessary agent calls. Initial caps are eight read/search actions, five files per edit transaction, and three approved process runs per task. Keep context relevant and bounded, avoid duplicate tool output, and stop safely on malformed requests, policy violations, exhausted budgets, provider failure, or cancellation. The existing troubleshooting orchestration retains its implemented four-request maximum and is documented separately.
+
+### Skills and security
+Skills use a local `skill.json` manifest and `instructions.md`, parsed with built-in PowerShell/.NET facilities. Only explicitly selected, reviewed instruction files load; each is limited to 16 KiB. No executable hooks or permission declarations are allowed. Treat repository, skill, model, and process output as untrusted; prompt injection cannot change AGENTZERO policy. Keep BYOK secrets out of prompts, skills, logs, files, and child-process environments. Keep task content in memory except bounded recovery snapshots.
+
+## Data handling and preserved MVP behavior
+The existing troubleshooting MVP continues to disclose that pasted content is sent to Groq, request users to remove sensitive content, and keep no prompt/response history. Its fixed read-only diagnostic allowlist and one-time `RUN` approval remain unchanged. The new coding-agent capabilities are not implemented and must not be described as available until delivered and tested.
 

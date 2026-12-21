@@ -1,24 +1,24 @@
 # Project Vision
 
-**Status: Terminal-first multi-agent developer troubleshooting command center is an approved product direction. Architecture and interaction details below remain PROPOSED until validated.**
+**Status:** The terminal-first coding-agent architecture is approved. The current implementation remains the troubleshooting MVP plus Agent Orchestration Prototype; coding-agent capabilities are planned and not implemented.
 
 ## Positioning
 “The Control Plane for Autonomous Development.”
 
 ## Vision
-GHOSTZERO is a terminal-first AI developer assistant that coordinates specialized troubleshooting agents and presents their collaboration as one controlled, reviewable developer experience. Its positioning remains “The Control Plane for Autonomous Development.”
+GHOSTZERO is “The Control Plane for Autonomous Development”: a terminal-first coding environment that can understand a selected project, make reviewed code changes, and verify them through explicitly approved tools. GHOST is the user-facing coding agent; AGENTZERO is the deterministic policy and task-state controller.
 
-Long-term capabilities under consideration:
-- Intelligent terminal assistance and AI-powered debugging.
-- A central orchestrator coordinating specialised troubleshooting agents and consolidating their findings. This direction is approved; the runtime design is not yet approved.
-- Controlled command execution and permission/approval management.
-- Execution history and audit trails.
-- Git-aware development workflows.
-- CLI and desktop applications.
-- Bring Your Own API Key (BYOK).
+## Approved architecture
+GHOST, AGENTZERO, a bounded Filesystem Adapter, Tool Broker, diff-based Edit Engine, approved Verification Engine, and local reviewed instruction-only Skills form the approved target. Specialist Agents for independent engineering work are a later extension, after the single-agent workflow works. The current troubleshooting specialists and Fix Engineer remain implemented historical/current functionality, but are not the future coding agent's initial runtime.
 
-Desktop applications, persistent audit history, Git-aware automation, and broader autonomous development remain future possibilities. The immediate product evolution is a lightweight multi-agent CLI; no desktop, database, or autonomous file editing is implied.
+The approved CLI architecture remains lightweight: PowerShell 5.1, Groq/BYOK, built-in facilities, no database, Docker, infrastructure, or Rust migration. Desktop applications, persistent audit history, Git-aware automation, and multi-agent coding delegation are not part of the initial coding-agent implementation.
 
-## Product principles supplied by the user
-Control, permission, approval, and auditability are central to the intended product. Detailed semantics and threat models remain pending validation.
+## Product principles
+Control, least privilege, explicit approval, recoverability, and truthful reporting are central. Repository, model, skill, and terminal content is untrusted. No model output may bypass AGENTZERO and the Tool Broker. Eight model calls is a hard ceiling per task, not a target; no automatic retries or unnecessary agent calls.
+
+## Status vocabulary
+- **Implemented:** PowerShell troubleshooting MVP and Agent Orchestration Prototype.
+- **Approved:** target coding-agent architecture and security requirements.
+- **Planned:** filesystem access, agent tool loop, edits, verification, and skills.
+- **Unverified:** live Groq behavior and interactive Ctrl+C delivery/cleanup.
 

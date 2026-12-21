@@ -1,16 +1,21 @@
 # Development Roadmap
 
-**Status: Iterations 1–3 are implemented. The approved next product direction is a multi-agent CLI; its architecture is proposed, and no multi-agent code has been started. Live provider verification remains outstanding.**
+**Status:** Troubleshooting MVP and Agent Orchestration Prototype are implemented. Coding-agent architecture and security requirements are approved; implementation has not started. Live Groq behavior and interactive Ctrl+C delivery/cleanup remain unverified.
 
-1. **MVP requirements and stack:** Approved for implementation: Windows PowerShell 5.1, Groq first provider, BYOK, no dependencies, and fixed read-only diagnostics.
-2. **Minimal implementation:** CLI, Groq adapter, multiline input, analysis display, and allowlisted diagnostic gate added.
-3. **Verification:** Iteration 3's dependency-free suite reports 31 passed, 0 failed, including input/output, error classification, security, and diagnostic tests. Live Groq analysis remains unverified because no process key is available in this environment.
-4. **Next:** Review and approve or revise the proposed multi-agent architecture. Only after design approval, prototype in-process runspaces with fake transports; live Groq/account validation remains a separate user-key task.
-5. **Iteration 4 proposal — orchestration spike:** prototype three concurrent in-process PowerShell 5.1 runspaces with mock transports; verify state transitions, cancellation behavior, TLS restoration, and no child-process/key exposure.
-6. **Iteration 5 proposal — agent contracts:** implement role-specific Code Analyst, Runtime Expert, and Dependency Agent requests with bounded reports and correct partial failure states.
-7. **Iteration 6 proposal — synthesis and command center:** add the Fix Engineer call, Agent Zero final status/consolidation, plain terminal state display, and a no-history follow-up loop; retain all existing safety gates.
-8. **Verification:** add deterministic concurrency/state/error tests, rerun all existing tests, inspect security-sensitive paths, then perform live usage/latency validation only with the user's trusted key process.
-9. **Further provider support:** remains separately scoped; each provider must have its own auth and API-format mapping.
+## Implemented baseline
+1. Windows PowerShell 5.1 CLI, direct Groq adapter, BYOK, multiline troubleshooting input, text-only suggestions, and fixed approval-gated read-only diagnostics.
+2. Agent Zero orchestration prototype: three concurrent troubleshooting specialists and one sequential Fix Engineer synthesis; four-request normal-task ceiling.
+3. Mock test suite reports 42 passed, 0 failed. No live provider request was made for the latest orchestration verification. Ctrl+C interactive delivery and cleanup remain unverified.
 
-No desktop, database, Docker, or local LLM is in the current CLI target. Agent architecture and schedule remain subject to the documented proposal and implementation review.
+## Approved implementation sequence — not started
+1. **Phase 2.1: bounded filesystem adapter.** Explicit workspace selection; Windows canonical-path containment; reject traversal/reparse points; revalidate at access time; bounded listings/search/reads; tests for boundary and size limits.
+2. **Phase 2.2: broker and single-agent loop.** GHOST structured tool requests; AGENTZERO policy/state validation; bounded reads and results; hard budget enforcement; no unnecessary calls or automatic retries.
+3. **Phase 2.3: diff-based edit engine.** Preview and explicit approval; hash-based concurrent-change detection; staged multi-file edits; verified recovery/rollback and truthful per-file partial-failure reporting.
+4. **Phase 2.4: verification engine.** Structured executable/argument requests, no shell intermediary; exact per-run approval; bounded duration/output; test/build results returned to GHOST as untrusted data.
+5. **Phase 2.5: skills.** Built-in parser for local `skill.json` and `instructions.md`; explicit selection, review, size limits; no scripts or permission grants.
+6. **Phase 2.6: hardening and regression.** PowerShell 5.1 acceptance/security tests, full troubleshooting regression suite, cancellation/recovery tests, documentation/status review. Keep live Groq validation separate and opt-in.
+7. **Later:** evaluate specialist coding agents only after the single-agent workflow works; dispatch only independent work. The eight-call per-task cap is a hard ceiling, not a target.
+
+## Approved resource and scope constraints
+Retain Groq/BYOK, PowerShell 5.1, built-in facilities, no database, Docker, infrastructure, Rust migration, or new dependencies without justified approval. Preserve existing troubleshooting and orchestration behavior. Maintain the 3 GB total storage ceiling; proposed recovery copies are bounded to 100 MiB/seven days and stored outside the repository. No Phase 2 work is authorized by this roadmap update.
 

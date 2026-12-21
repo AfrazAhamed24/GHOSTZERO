@@ -1,6 +1,6 @@
 # Technology Stack and Storage Audit
 
-**Updated: 2026-12-21. Provider and implementation recommendations are PROPOSED pending approval.**
+**Updated: 2026-12-21.** This is the recorded runtime/storage audit and implemented Groq baseline. The coding-agent architecture is approved but planned; no Phase 2 implementation has started. Runtime inventory and storage figures below are historical audit results, not re-verified in the documentation-alignment task.
 
 ## Runtime findings
 - **Windows PowerShell 5.1.26100.4652:** available in the current session; built-in HTTPS/JSON and prompt/process commands are present.
@@ -9,7 +9,7 @@
 - **Rust/rustup/Cargo:** not found on PATH.
 - npm/pnpm are not on PATH. Existing shared caches remain unchanged.
 
-## Proposed MVP stack: Groq adapter
+## Implemented MVP stack: Groq adapter
 - **Runtime:** Existing Windows PowerShell 5.1.
 - **Provider:** Groq API; direct HTTPS with built-in `Invoke-RestMethod`, no SDK or dependencies.
 - **PowerShell 5.1 transport:** Uses `-UseBasicParsing`; temporarily adds TLS 1.2 to process SecurityProtocol flags if missing, then restores the original setting. No machine TLS configuration is changed.
@@ -22,13 +22,13 @@ Keep the MVP's Groq request/response logic behind a small provider adapter bound
 
 ## Data and safety
 Warn users before sending pasted errors/code to Groq; send no local history. Groq says inference data is not retained by default, but reliability/abuse investigations may retain inputs and outputs for up to 30 days; account data controls offer ZDR. Verify account setting before any stronger retention claim. [Groq data handling](https://console.groq.com/docs/your-data)
-Do not enable model tools. Treat model suggestions as untrusted; show the exact command, purpose, and working directory, then request one-time `RUN`. Safe PowerShell parsing and side-effect handling remain an implementation blocker.
+The implemented MVP does not enable provider-side model tools and dispatches only fixed diagnostic IDs after displaying the exact command, purpose, and working directory and receiving one-time `RUN` approval. The approved coding-agent broker/process requirements are documented separately and are not implemented here.
 
 Request errors are classified by HTTP status, timeout, transport, and local client failure. Diagnostics expose only exception type, status, and sanitized guidance; HTTP response bodies and credential-bearing request material are suppressed. The prior generic network message was a classification defect; the user's original underlying failure remains unverified without an authenticated API request.
 
 ## Storage
 Project files total 72,095 bytes (about 72.1 kB) across 15 files at this check, excluding Git metadata. The app and test files total 28,534 bytes. Existing PowerShell means no additional runtime/dependency/build install; Groq's remote API adds no local dependency. Existing npm/pnpm caches are not used by this stack and were not cleaned. The project workspace remains well below the 3 GB ceiling.
 
-## Open items
-Verify Groq key/account/model/rate access and current price; confirm Windows-only MVP; settle process-only key input and user notice; review command safety; confirm acceptance criteria and 2-hour feasibility. No installation or implementation is approved.
+## Status and open items
+The existing troubleshooting MVP and Agent Orchestration Prototype are implemented. Their live Groq behavior, account/model/rate access, and interactive Ctrl+C behavior remain unverified. The approved coding-agent design is documented in `PRODUCT_REQUIREMENTS.md`, `SYSTEM_ARCHITECTURE.md`, and `SECURITY_POLICY.md`; filesystem access, the coding-agent tool loop, editing, verification, and skills are planned, not implemented. Phase 2 must not start without explicit implementation authorization. No installation or new dependency is approved.
 

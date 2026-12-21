@@ -2,34 +2,34 @@
 
 Updated: 2026-12-21.
 
-## Stage
+## Stage summary
 
-Agent orchestration prototype implemented in the existing Windows PowerShell 5.1 CLI. No new dependencies, package installation, generated build artifacts, or Git operations were used.
+- **Implemented:** Windows PowerShell 5.1 troubleshooting MVP and Agent Orchestration Prototype.
+- **Approved:** Phase 1 coding-agent architecture and its security adjustments.
+- **Planned:** filesystem adapter, single-agent coding loop, broker, editing, verification, and skills. Phase 2 has not started.
+- **Unverified:** live Groq behavior and interactive Ctrl+C delivery/cleanup.
 
-## Implemented
+## Implemented functionality
 
-- Agent Zero is a local controller with in-memory task context; it makes no model request of its own.
-- Code Analyst, Runtime Expert, and Dependency Agent run in a built-in runspace pool with a maximum of three workers. The wave is concurrent; Fix Engineer synthesis runs afterward.
-- Each specialist is limited to 600 completion tokens; Fix Engineer to 1,200. A normal task makes four request attempts maximum (three specialists and one synthesis). Zero successful specialists skips synthesis.
-- Agent state tracks actual dispatch and result processing using IDLE, RUNNING, COMPLETED, FAILED, and SKIPPED. Partial successful findings are synthesized with unavailable-agent states included.
-- Wave timeout is configurable and defaults to 70 seconds. Cancellation and timeout stop pending pipelines and dispose their runspaces. TLS 1.2 is configured once around the concurrent wave and restored afterward.
-- Existing Groq model/provider, BYOK, UTF-8 output, input flow, and approval-gated fixed read-only diagnostics remain in place. Agents receive only user-supplied problem text and role instructions; they have no file or command tools.
+The current CLI uses the direct Groq Chat Completions API with `openai/gpt-oss-120b`, BYOK, and built-in PowerShell/.NET facilities. It accepts pasted errors and optional code, returns text-only troubleshooting suggestions, and offers only fixed read-only `Get-Location` and `Get-ChildItem -LiteralPath . -Force` diagnostics behind explicit one-time approval. It does not read project files, edit files, or run generated/arbitrary commands.
 
-## Verification
+The implemented Agent Zero orchestration runs Code Analyst, Runtime Expert, and Dependency Agent concurrently in an in-process runspace pool capped at three, followed by Fix Engineer synthesis. It makes at most four requests in a normal task; specialist/synthesis completion limits are 600/1,200 tokens. Partial failures are represented explicitly. This remains a troubleshooting prototype and is distinct from the approved coding-agent design.
 
-- Full automated suite: 42 passed, 0 failed (mock transports; Windows PowerShell 5.1).
-- Tests cover concurrent overlap, request ceilings, state and result collection, one/two/zero specialist failures, synthesis failure, timeout, cancellation before and during dispatch, TLS restoration, and reuse after cleanup, plus the existing CLI, UTF-8, API error classification, credential suppression, and diagnostic approval checks.
-- Live Groq orchestration request: blocked because `GROQ_API_KEY` was not present in the process. No authenticated request was made; live provider availability, model entitlement, real latency, specialist findings, and synthesis quality remain unverified.
-- Interactive Ctrl+C validation: attempted with delayed mock specialist requests in the available pseudo-terminal. Sending the control character did not deliver a PowerShell console interrupt; the mock task completed normally with four agents marked COMPLETED. This confirms normal completion state behavior only, not Ctrl+C cancellation or cleanup. A real console interrupt remains unverified.
+## Verification and unverified behavior
 
-## Security and resource notes
+- The documented Windows PowerShell 5.1 mock suite reports **42 passed, 0 failed**. Tests cover overlap, state transitions, partial failures, timeouts, cooperative cancellation, TLS restoration, credential suppression, API error handling, and diagnostic approval.
+- No live Groq request was made for the orchestration verification; account access, live latency, provider concurrency, and response quality remain unverified.
+- Interactive Ctrl+C delivery and cleanup remain unverified: the available pseudo-terminal did not deliver a console interrupt. Cooperative cancellation-token tests do not establish interactive cancellation.
+- This documentation-alignment task did not run tests, call APIs, inspect Git state, or modify source code.
 
-API keys remain in process memory and are passed only to in-process request workers; they are not included in prompts or JSON bodies and are not logged. No worker reads local files or runs commands. AI output is displayed as text; the existing diagnostic allowlist and explicit approval gate remain unchanged.
+## Approved architecture — planned, not implemented
 
-Workspace files currently total approximately 98.8 kB (15 files, excluding Git metadata). The orchestration adds only PowerShell and Markdown source; no dependency or build footprint was added. This is well below the 3 GB project ceiling.
+GHOST is the user-facing coding agent. Deterministic AGENTZERO validates tool requests, manages task state, budgets, permissions, approval, and cancellation. A bounded Filesystem Adapter, Tool Broker, diff-based Edit Engine, approved Verification Engine, and local reviewed instruction-only Skills support the single-agent workflow. Specialist coding agents are deferred until it works.
 
-## Remaining limitations
+Approved constraints include explicit workspace selection; Windows path canonicalization, reparse-point rejection, and access-time revalidation; verified recovery and truthful partial-failure reporting for multi-file edits; structured executable-plus-arguments process execution without a shell intermediary; and a hard ceiling of eight model calls per task, not a target. Automatic retries and unnecessary model/agent calls are prohibited. The detailed limits and acceptance requirements are recorded in `PRODUCT_REQUIREMENTS.md`, `SYSTEM_ARCHITECTURE.md`, and `SECURITY_POLICY.md`.
 
-- Live Groq call behavior, rate limits, account model access, and concurrent provider behavior have not been validated with credentials.
-- Actual Ctrl+C delivery and cleanup during an interactive request remain unverified because the available pseudo-terminal did not propagate a console interrupt. Existing cooperative cancellation-token and timeout tests pass; an in-flight network request may take time to stop, and cleanup is best-effort.
-- Agent reports and synthesis are model-generated and may be incomplete or incorrect; users must review recommendations.
+No Phase 2 implementation is authorized by this status update. Preserve the current troubleshooting MVP and orchestration prototype, Groq/BYOK, PowerShell 5.1, and the 3 GB total storage ceiling. No database, Docker, infrastructure, Rust migration, or new dependencies are approved.
+
+## Status/document alignment
+
+`DEVELOPMENT_ROADMAP.md` now records the approved sequence and states that work has not started. `DECISION_LOG.md` records the coding-agent architecture separately from the historical troubleshooting decision and implemented prototype.
