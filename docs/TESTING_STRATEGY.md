@@ -4,13 +4,15 @@
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Invoke-GhostZeroTests.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Invoke-GhostZeroFilesystemTests.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Invoke-GhostZeroAgentTests.ps1
 ```
 
-The execution-policy override is process-only. The suite uses built-in PowerShell/.NET and mocked transports; it does not require a key or make live model requests.
+The execution-policy override is process-only. The suites use built-in PowerShell/.NET and mocked transports for their normal checks. `Invoke-GhostZeroTests.ps1` additionally makes one live Groq request if `GROQ_API_KEY` is set in the current process. Leave that variable unset to keep the run offline; do not run with a key when a live request is not intended. The filesystem and agent suites do not make live model requests.
 
-## Latest verified result
+## Latest verified results
 
-**42 passed, 0 failed.** Live Groq orchestration was blocked because `GROQ_API_KEY` was absent from the process.
+Final Phase 4 results on 32-bit and 64-bit Windows PowerShell 5.1: troubleshooting/orchestration **42 passed, 0 failed**; filesystem/edit security **46 passed, 0 failed, 0 skipped**; GHOST agent/edit transaction **45 passed, 0 failed**. Tests use mocked Groq transport and temporary local directories; no live Groq request was made. `GROQ_API_KEY` was unset for these runs.
 
 Coverage includes:
 
@@ -23,6 +25,8 @@ Coverage includes:
 - Existing exact approval, cancellation, allowlist enforcement, and read-only diagnostic behavior.
 
 These are mocked orchestration results. They do not establish Groq account entitlement, real model response quality, provider-side concurrency/rate-limit behavior, or live network timeout cancellation. A manual pseudo-terminal attempt ran delayed mock requests and sent the Ctrl+C control character, but the host did not deliver it as a PowerShell console interrupt. The task completed normally and reported four completed agents. This did not validate interactive cancellation or cleanup; a real Windows console Ctrl+C test is still required.
+
+The GHOST agent suite mocks Groq transport and verifies structured tool handoff, model/action budgets, malformed/unauthorized tool requests, explicit edit diff approval, new and existing files, stale-change protection, multi-file rollback, cancellation, recovery ACL/expiry, sensitive-content filtering including database URLs and inline connection strings, bounded adapter errors, and handle cleanup. The filesystem suite uses local temporary fixtures to exercise containment, reparse-point/hard-link rejection (including edit rejection), exclusions, resource limits, credential filters, and deterministic replacement races.
 
 ## Security and side effects
 

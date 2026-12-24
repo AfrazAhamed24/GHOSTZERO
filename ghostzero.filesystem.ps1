@@ -53,7 +53,11 @@ public static class GhostZeroWorkspaceNativePath
 {
     private const uint FILE_LIST_DIRECTORY = 0x00000001;
     private const uint FILE_READ_DATA = 0x00000001;
+    private const uint FILE_WRITE_DATA = 0x00000002;
+    private const uint FILE_ADD_FILE = 0x00000002;
+    private const uint FILE_DELETE_CHILD = 0x00000040;
     private const uint FILE_READ_ATTRIBUTES = 0x00000080;
+    private const uint DELETE = 0x00010000;
     private const uint SYNCHRONIZE = 0x00100000;
     private const uint FILE_SHARE_READ = 0x00000001;
     private const uint FILE_SHARE_WRITE = 0x00000002;
@@ -65,9 +69,13 @@ public static class GhostZeroWorkspaceNativePath
     private const uint FILE_NON_DIRECTORY_FILE = 0x00000040;
     private const uint FILE_OPEN_REPARSE_POINT = 0x00200000;
     private const uint FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020;
+    private const uint FILE_CREATE = 2;
+    private const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
     private const uint OBJ_CASE_INSENSITIVE = 0x00000040;
     private const int FileIdBothDirectoryInfo = 10;
     private const int FileIdBothDirectoryRestartInfo = 11;
+    private const int FileRenameInfo = 10;
+    private const int FileDispositionInfo = 4;
     private const int ERROR_NO_MORE_FILES = 18;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -179,6 +187,40 @@ public static class GhostZeroWorkspaceNativePath
         uint shareAccess,
         uint openOptions);
 
+    [DllImport("ntdll.dll")]
+    private static extern int NtCreateFile(
+        out IntPtr fileHandle,
+        uint desiredAccess,
+        ref ObjectAttributes objectAttributes,
+        out IoStatusBlock ioStatusBlock,
+        IntPtr allocationSize,
+        uint fileAttributes,
+        uint shareAccess,
+        uint createDisposition,
+        uint createOptions,
+        IntPtr eaBuffer,
+        uint eaLength);
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtSetInformationFile(
+        SafeFileHandle hFile,
+        out IoStatusBlock ioStatusBlock,
+        IntPtr fileInformation,
+        uint length,
+        int fileInformationClass);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandle(
+        SafeFileHandle hFile,
+        int fileInformationClass,
+        IntPtr fileInformation,
+        uint bufferSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FlushFileBuffers(SafeFileHandle hFile);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ReadFile(
@@ -186,6 +228,15 @@ public static class GhostZeroWorkspaceNativePath
         byte[] buffer,
         uint bytesToRead,
         out uint bytesRead,
+        IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WriteFile(
+        SafeFileHandle hFile,
+        byte[] buffer,
+        uint bytesToWrite,
+        out uint bytesWritten,
         IntPtr overlapped);
 
     public static string GetFileSystemName(string volumeRoot)
@@ -234,10 +285,40 @@ public static class GhostZeroWorkspaceNativePath
         return OpenRelativeCore(parent, name, 0);
     }
 
+    public static SafeFileHandle TryOpenRelativeAny(SafeFileHandle parent, string name)
+    {
+        return OpenRelativeCore(parent, name, 2, true);
+    }
+
+    public static SafeFileHandle OpenRelativeDirectoryForEdit(SafeFileHandle parent, string name)
+    {
+        return OpenRelativeCore(
+            parent,
+            name,
+            1,
+            false,
+            FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_DELETE_CHILD | DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+
+    public static SafeFileHandle OpenRelativeForDelete(SafeFileHandle parent, string name)
+    {
+        return OpenRelativeCore(
+            parent,
+            name,
+            2,
+            false,
+            DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+
     private static SafeFileHandle OpenRelativeCore(
         SafeFileHandle parent,
         string name,
-        int kind)
+        int kind,
+        bool returnIfNotFound = false,
+        uint accessOverride = 0,
+        uint shareOverride = FILE_SHARE_READ | FILE_SHARE_WRITE)
     {
         if (parent == null || parent.IsInvalid || parent.IsClosed ||
             String.IsNullOrEmpty(name) || name == "." || name == ".." ||
@@ -269,9 +350,9 @@ public static class GhostZeroWorkspaceNativePath
             attributes.Attributes = OBJ_CASE_INSENSITIVE;
 
             IoStatusBlock statusBlock;
-            uint access = FILE_READ_ATTRIBUTES | SYNCHRONIZE;
-            if (kind == 1) access |= FILE_LIST_DIRECTORY;
-            else if (kind == 2) access |= FILE_READ_DATA;
+            uint access = accessOverride == 0 ? FILE_READ_ATTRIBUTES | SYNCHRONIZE : accessOverride;
+            if (accessOverride == 0 && kind == 1) access |= FILE_LIST_DIRECTORY;
+            else if (accessOverride == 0 && kind == 2) access |= FILE_READ_DATA;
             uint options = FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT |
                 (kind == 1 ? FILE_DIRECTORY_FILE : (kind == 2 ? FILE_NON_DIRECTORY_FILE : 0));
             int status = NtOpenFile(
@@ -279,15 +360,20 @@ public static class GhostZeroWorkspaceNativePath
                 access,
                 ref attributes,
                 out statusBlock,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                shareOverride,
                 options);
             if (status < 0 || fileHandle == IntPtr.Zero || fileHandle == new IntPtr(-1))
             {
+                if (returnIfNotFound && (status == unchecked((int)0xC0000034) || status == unchecked((int)0xC000003A)))
+                {
+                    if (fileHandle != IntPtr.Zero && fileHandle != new IntPtr(-1)) CloseHandle(fileHandle);
+                    return null;
+                }
                 if (fileHandle != IntPtr.Zero && fileHandle != new IntPtr(-1))
                 {
                     CloseHandle(fileHandle);
                 }
-                throw new IOException("A workspace child could not be opened relative to its verified parent.");
+                throw new IOException("A workspace child could not be opened relative to its verified parent (native status " + status.ToString("X8") + ").");
             }
             return new SafeFileHandle(fileHandle, true);
         }
@@ -300,6 +386,151 @@ public static class GhostZeroWorkspaceNativePath
             if (parentReferenceAdded) parent.DangerousRelease();
             if (unicodeStringPointer != IntPtr.Zero) Marshal.FreeHGlobal(unicodeStringPointer);
             if (nameBuffer != IntPtr.Zero) Marshal.FreeHGlobal(nameBuffer);
+        }
+    }
+
+    public static SafeFileHandle CreateStagedFile(SafeFileHandle parent, string name)
+    {
+        if (parent == null || parent.IsInvalid || parent.IsClosed ||
+            String.IsNullOrEmpty(name) || name == "." || name == ".." ||
+            name.IndexOf('\\') >= 0 || name.IndexOf('/') >= 0 || name.IndexOf(':') >= 0)
+        {
+            throw new IOException("The workspace staging name or parent handle is invalid.");
+        }
+
+        IntPtr nameBuffer = IntPtr.Zero;
+        IntPtr unicodeStringPointer = IntPtr.Zero;
+        IntPtr fileHandle = IntPtr.Zero;
+        bool parentReferenceAdded = false;
+        try
+        {
+            int byteLength = checked(name.Length * 2);
+            nameBuffer = Marshal.StringToHGlobalUni(name);
+            UnicodeString unicodeName = new UnicodeString();
+            unicodeName.Length = checked((ushort)byteLength);
+            unicodeName.MaximumLength = checked((ushort)(byteLength + 2));
+            unicodeName.Buffer = nameBuffer;
+            unicodeStringPointer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UnicodeString)));
+            Marshal.StructureToPtr(unicodeName, unicodeStringPointer, false);
+
+            ObjectAttributes attributes = new ObjectAttributes();
+            attributes.Length = Marshal.SizeOf(typeof(ObjectAttributes));
+            parent.DangerousAddRef(ref parentReferenceAdded);
+            attributes.RootDirectory = parent.DangerousGetHandle();
+            attributes.ObjectName = unicodeStringPointer;
+            attributes.Attributes = OBJ_CASE_INSENSITIVE;
+
+            IoStatusBlock statusBlock;
+            int status = NtCreateFile(
+                out fileHandle,
+                FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE,
+                ref attributes,
+                out statusBlock,
+                IntPtr.Zero,
+                FILE_ATTRIBUTE_NORMAL,
+                FILE_SHARE_READ,
+                FILE_CREATE,
+                FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                IntPtr.Zero,
+                0);
+            if (status < 0 || fileHandle == IntPtr.Zero || fileHandle == new IntPtr(-1))
+            {
+                if (fileHandle != IntPtr.Zero && fileHandle != new IntPtr(-1)) CloseHandle(fileHandle);
+                throw new IOException("A staging file could not be created relative to its verified workspace directory.");
+            }
+            return new SafeFileHandle(fileHandle, true);
+        }
+        catch (OverflowException)
+        {
+            throw new IOException("The workspace staging name is invalid.");
+        }
+        finally
+        {
+            if (parentReferenceAdded) parent.DangerousRelease();
+            if (unicodeStringPointer != IntPtr.Zero) Marshal.FreeHGlobal(unicodeStringPointer);
+            if (nameBuffer != IntPtr.Zero) Marshal.FreeHGlobal(nameBuffer);
+        }
+    }
+
+    public static void WriteStagedFile(SafeFileHandle handle, byte[] bytes)
+    {
+        if (handle == null || handle.IsInvalid || handle.IsClosed || bytes == null)
+        {
+            throw new IOException("The staged workspace file is invalid.");
+        }
+        int offset = 0;
+        while (offset < bytes.Length)
+        {
+            int count = Math.Min(65536, bytes.Length - offset);
+            byte[] chunk = new byte[count];
+            Buffer.BlockCopy(bytes, offset, chunk, 0, count);
+            uint written;
+            if (!WriteFile(handle, chunk, (uint)count, out written, IntPtr.Zero) || written == 0)
+            {
+                throw new IOException("The staged workspace file could not be written completely.");
+            }
+            offset += checked((int)written);
+        }
+        if (!FlushFileBuffers(handle))
+        {
+            throw new IOException("The staged workspace file could not be flushed safely.");
+        }
+    }
+
+    public static void RenameRelative(SafeFileHandle file, SafeFileHandle parent, string name, bool replace)
+    {
+        if (file == null || file.IsInvalid || file.IsClosed ||
+            parent == null || parent.IsInvalid || parent.IsClosed ||
+            String.IsNullOrEmpty(name) || name == "." || name == ".." ||
+            name.IndexOf('\\') >= 0 || name.IndexOf('/') >= 0 || name.IndexOf(':') >= 0)
+        {
+            throw new IOException("The workspace replacement target or handle is invalid.");
+        }
+
+        byte[] nameBytes = Encoding.Unicode.GetBytes(name);
+        int rootOffset = IntPtr.Size == 8 ? 8 : 4;
+        int nameLengthOffset = checked(rootOffset + IntPtr.Size);
+        int nameOffset = checked(nameLengthOffset + sizeof(uint));
+        int bufferLength = checked(nameOffset + nameBytes.Length + (IntPtr.Size == 8 ? 4 : 0));
+        IntPtr buffer = Marshal.AllocHGlobal(bufferLength);
+        bool parentReferenceAdded = false;
+        try
+        {
+            for (int index = 0; index < bufferLength; index++) Marshal.WriteByte(buffer, index, 0);
+            Marshal.WriteByte(buffer, 0, replace ? (byte)1 : (byte)0);
+            parent.DangerousAddRef(ref parentReferenceAdded);
+            Marshal.WriteIntPtr(buffer, rootOffset, parent.DangerousGetHandle());
+            Marshal.WriteInt32(buffer, nameLengthOffset, nameBytes.Length);
+            Marshal.Copy(nameBytes, 0, IntPtr.Add(buffer, nameOffset), nameBytes.Length);
+            IoStatusBlock statusBlock;
+            int status = NtSetInformationFile(file, out statusBlock, buffer, (uint)bufferLength, FileRenameInfo);
+            if (status < 0)
+            {
+                throw new IOException("The staged workspace file could not be atomically installed (native status " + status.ToString("X8") + ").");
+            }
+        }
+        finally
+        {
+            if (parentReferenceAdded) parent.DangerousRelease();
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    public static void DeleteFileByHandle(SafeFileHandle file)
+    {
+        if (file == null || file.IsInvalid || file.IsClosed) return;
+        IntPtr buffer = Marshal.AllocHGlobal(1);
+        try
+        {
+            Marshal.WriteByte(buffer, 0, 1);
+            if (!SetFileInformationByHandle(file, FileDispositionInfo, buffer, 1))
+            {
+                throw new IOException("A workspace staging file could not be removed safely.");
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
         }
     }
 
@@ -581,7 +812,19 @@ function Open-GhostWorkspaceSelectedRoot {
             }
             $probeHandle.Dispose()
 
-            $childHandle = [GhostZeroWorkspaceNativePath]::OpenRelative($currentHandle, $component, $true)
+            $canEdit = $false
+            if ($component -ceq $components[-1]) {
+                try {
+                    $childHandle = [GhostZeroWorkspaceNativePath]::OpenRelativeDirectoryForEdit($currentHandle, $component)
+                    $canEdit = $true
+                }
+                catch {
+                    $childHandle = [GhostZeroWorkspaceNativePath]::OpenRelative($currentHandle, $component, $true)
+                }
+            }
+            else {
+                $childHandle = [GhostZeroWorkspaceNativePath]::OpenRelative($currentHandle, $component, $true)
+            }
             try {
                 $childInfo = [GhostZeroWorkspaceNativePath]::GetHandleInfo($childHandle)
                 if ($childInfo.FileId -ne $probeInfo.FileId -or
@@ -608,6 +851,7 @@ function Open-GhostWorkspaceSelectedRoot {
             Handle = $rootHandle
             VolumeSerialNumber = $rootInfo.VolumeSerialNumber
             FileId = $rootInfo.FileId
+            CanEdit = $canEdit
         }
     }
     catch {
@@ -639,6 +883,7 @@ function New-GhostWorkspaceContext {
             WorkspaceId = $id
             RootPath = $rootPath
             RootHandle = $pinnedRoot.Handle
+            RootCanEdit = $pinnedRoot.CanEdit
             RootVolumeSerialNumber = $pinnedRoot.VolumeSerialNumber
             RootFileId = $pinnedRoot.FileId
             Context = $context
@@ -1225,6 +1470,603 @@ function Read-GhostWorkspaceRawText {
     }
     finally {
         if ($parent.OwnsHandle) { $parent.Handle.Dispose() }
+    }
+}
+
+function Get-GhostWorkspaceDirectoryForEdit {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][object]$WorkspaceEntry,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Segments
+    )
+
+    if ($Segments.Count -eq 0) {
+        if (-not $WorkspaceEntry.RootCanEdit) {
+            throw [System.IO.IOException]::new('The selected workspace directory does not permit safe atomic replacement.')
+        }
+        return [pscustomobject]@{ Handle = $WorkspaceEntry.RootHandle; OwnsHandle = $false }
+    }
+
+    $current = $WorkspaceEntry.RootHandle
+    $ownsCurrent = $false
+    try {
+        for ($index = 0; $index -lt $Segments.Count; $index++) {
+            $segment = $Segments[$index]
+            $child = if ($index -eq ($Segments.Count - 1)) {
+                [GhostZeroWorkspaceNativePath]::OpenRelativeDirectoryForEdit($current, $segment)
+            }
+            else {
+                [GhostZeroWorkspaceNativePath]::OpenRelative($current, $segment, $true)
+            }
+            try {
+                $info = [GhostZeroWorkspaceNativePath]::GetHandleInfo($child)
+                if ($info.VolumeSerialNumber -ne $WorkspaceEntry.RootVolumeSerialNumber -or
+                    ($info.Attributes -band [System.IO.FileAttributes]::Directory) -eq 0 -or
+                    ($info.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    throw [System.IO.InvalidDataException]::new('A workspace directory changed identity during edit preparation.')
+                }
+            }
+            catch {
+                $child.Dispose()
+                throw
+            }
+            if ($ownsCurrent) { $current.Dispose() }
+            $current = $child
+            $ownsCurrent = $true
+        }
+        $result = [pscustomobject]@{ Handle = $current; OwnsHandle = $ownsCurrent }
+        $current = $null
+        return $result
+    }
+    finally {
+        if ($ownsCurrent -and $null -ne $current) { $current.Dispose() }
+    }
+}
+
+function Get-GhostWorkspaceEditSnapshot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][object]$WorkspaceEntry,
+        [Parameter(Mandatory = $true)][Microsoft.Win32.SafeHandles.SafeFileHandle]$ParentHandle,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$RelativePath,
+        [switch]$AllowMissing
+    )
+
+    $handle = $null
+    try {
+        $handle = [GhostZeroWorkspaceNativePath]::TryOpenRelativeAny($ParentHandle, $Name)
+        if ($null -eq $handle) {
+            if ($AllowMissing) {
+                return [pscustomobject]@{
+                    Exists = $false
+                    RelativePath = $RelativePath
+                    Bytes = [byte[]]@()
+                    Text = ''
+                    Hash = $null
+                    FileId = $null
+                }
+            }
+            throw [System.IO.FileNotFoundException]::new('The requested workspace file does not exist.')
+        }
+
+        $initial = [GhostZeroWorkspaceNativePath]::GetHandleInfo($handle)
+        if ($initial.VolumeSerialNumber -ne $WorkspaceEntry.RootVolumeSerialNumber -or
+            ($initial.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0 -or
+            ($initial.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw [System.IO.InvalidDataException]::new('Only regular, non-reparse workspace files can be edited.')
+        }
+        if ($initial.NumberOfLinks -gt 1) {
+            throw [System.IO.InvalidDataException]::new('Files with multiple hard links cannot be edited.')
+        }
+        if ($initial.Length -gt $script:GhostWorkspaceMaxFileBytes) {
+            throw [System.IO.InvalidDataException]::new('The workspace file exceeds the 1 MiB edit limit.')
+        }
+
+        $bytes = [GhostZeroWorkspaceNativePath]::ReadFileBounded($handle, $script:GhostWorkspaceMaxFileBytes)
+        $final = [GhostZeroWorkspaceNativePath]::GetHandleInfo($handle)
+        if ($final.FileId -ne $initial.FileId -or
+            $final.VolumeSerialNumber -ne $initial.VolumeSerialNumber -or
+            $final.NumberOfLinks -gt 1 -or
+            $final.Length -ne $initial.Length -or
+            $final.LastWriteTime -ne $initial.LastWriteTime) {
+            throw [System.IO.IOException]::new('The workspace file changed during edit preparation.')
+        }
+
+        $decoded = Get-GhostWorkspaceDecodedText -Bytes $bytes
+        if ($decoded.Text.Length -gt $script:GhostWorkspaceMaxFileCharacters) {
+            throw [System.IO.InvalidDataException]::new('Files larger than the 16 KiB text edit limit cannot be changed.')
+        }
+        if (Test-GhostWorkspaceSensitiveContent -Text $decoded.Text) {
+            throw [System.IO.InvalidDataException]::new('Sensitive workspace content cannot be edited by the agent.')
+        }
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $hash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()
+        }
+        finally {
+            $sha.Dispose()
+        }
+        return [pscustomobject]@{
+            Exists = $true
+            RelativePath = $RelativePath
+            Bytes = $bytes
+            Text = $decoded.Text
+            Encoding = $decoded.Encoding
+            Hash = $hash
+            FileId = $initial.FileId
+        }
+    }
+    finally {
+        if ($null -ne $handle) { $handle.Dispose() }
+    }
+}
+
+function Get-GhostWorkspaceEditBytes {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Text,
+        [byte[]]$ExistingBytes
+    )
+
+    if ($Text.Length -gt $script:GhostWorkspaceMaxFileCharacters) {
+        throw 'Proposed file content exceeds the 16 KiB edit limit.'
+    }
+    if (Test-GhostWorkspaceSensitiveContent -Text $Text) {
+        throw 'Proposed file content contains material that cannot be edited by the agent.'
+    }
+
+    if ($null -ne $ExistingBytes -and $ExistingBytes.Length -ge 3 -and
+        $ExistingBytes[0] -eq 0xEF -and $ExistingBytes[1] -eq 0xBB -and $ExistingBytes[2] -eq 0xBF) {
+        $body = [System.Text.UTF8Encoding]::new($false, $true).GetBytes($Text)
+        $result = New-Object byte[] ($body.Length + 3)
+        $result[0] = 0xEF; $result[1] = 0xBB; $result[2] = 0xBF
+        [Array]::Copy($body, 0, $result, 3, $body.Length)
+    }
+    elseif ($null -ne $ExistingBytes -and $ExistingBytes.Length -ge 2 -and
+        $ExistingBytes[0] -eq 0xFF -and $ExistingBytes[1] -eq 0xFE) {
+        $body = [System.Text.UnicodeEncoding]::new($false, $false, $true).GetBytes($Text)
+        $result = New-Object byte[] ($body.Length + 2)
+        $result[0] = 0xFF; $result[1] = 0xFE
+        [Array]::Copy($body, 0, $result, 2, $body.Length)
+    }
+    elseif ($null -ne $ExistingBytes -and $ExistingBytes.Length -ge 2 -and
+        $ExistingBytes[0] -eq 0xFE -and $ExistingBytes[1] -eq 0xFF) {
+        $body = [System.Text.UnicodeEncoding]::new($true, $false, $true).GetBytes($Text)
+        $result = New-Object byte[] ($body.Length + 2)
+        $result[0] = 0xFE; $result[1] = 0xFF
+        [Array]::Copy($body, 0, $result, 2, $body.Length)
+    }
+    else {
+        $result = [System.Text.UTF8Encoding]::new($false, $true).GetBytes($Text)
+    }
+    if ($result.Length -gt $script:GhostWorkspaceMaxFileBytes) {
+        throw 'Proposed encoded file content exceeds the 1 MiB file limit.'
+    }
+    return ,$result
+}
+
+function Get-GhostWorkspaceUnifiedDiff {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RelativePath,
+        [AllowEmptyString()][string]$OldText,
+        [AllowEmptyString()][string]$NewText
+    )
+
+    $oldLines = @($OldText -split '\r\n|\n|\r')
+    $newLines = @($NewText -split '\r\n|\n|\r')
+    $builder = New-Object System.Text.StringBuilder
+    [void]$builder.AppendLine("--- a/$RelativePath")
+    [void]$builder.AppendLine("+++ b/$RelativePath")
+    [void]$builder.AppendLine("@@ -1,$($oldLines.Count) +1,$($newLines.Count) @@")
+    foreach ($line in $oldLines) { [void]$builder.AppendLine('-' + $line) }
+    foreach ($line in $newLines) { [void]$builder.AppendLine('+' + $line) }
+    return $builder.ToString()
+}
+
+function Get-GhostWorkspaceRecoveryRoot {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$WorkspaceRoot)
+
+    $testData = [pscustomobject]@{ WorkspaceRoot = $WorkspaceRoot; RecoveryRoot = $null }
+    Invoke-GhostWorkspaceTestSeam -Stage 'RecoveryRoot' -Data $testData
+    $localData = if (-not [string]::IsNullOrWhiteSpace([string]$testData.RecoveryRoot)) {
+        [string]$testData.RecoveryRoot
+    }
+    else {
+        [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+    }
+    if ([string]::IsNullOrWhiteSpace($localData)) {
+        throw 'A local recovery location is unavailable; no workspace files were changed.'
+    }
+    $root = if (-not [string]::IsNullOrWhiteSpace([string]$testData.RecoveryRoot)) {
+        [System.IO.Path]::GetFullPath($localData)
+    }
+    else {
+        [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($localData, 'GHOSTZERO', 'recovery'))
+    }
+    $workspacePrefix = [System.IO.Path]::GetFullPath($WorkspaceRoot).TrimEnd('\') + '\'
+    if ($root.StartsWith($workspacePrefix, [StringComparison]::OrdinalIgnoreCase) -or
+        [System.StringComparer]::OrdinalIgnoreCase.Equals($root, $WorkspaceRoot.TrimEnd('\'))) {
+        throw 'The recovery location must be outside the selected workspace.'
+    }
+
+    $current = [System.IO.Path]::GetPathRoot($root)
+    $relative = $root.Substring($current.Length)
+    foreach ($part in ($relative -split '[\\/]')) {
+        if ([string]::IsNullOrEmpty($part)) { continue }
+        $current = [System.IO.Path]::Combine($current, $part)
+        if ([System.IO.Directory]::Exists($current)) {
+            if (([System.IO.File]::GetAttributes($current) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw 'The local recovery location contains an unsupported reparse point.'
+            }
+        }
+        elseif ([System.IO.File]::Exists($current)) {
+            throw 'The local recovery location is not a directory.'
+        }
+    }
+
+    if (-not [System.IO.Directory]::Exists($root)) {
+        [void][System.IO.Directory]::CreateDirectory($root)
+    }
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $inheritance = [System.Security.AccessControl.InheritanceFlags](
+        [int][System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
+        [int][System.Security.AccessControl.InheritanceFlags]::ObjectInherit)
+    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+        $sid,
+        [System.Security.AccessControl.FileSystemRights]::FullControl,
+        $inheritance,
+        [System.Security.AccessControl.PropagationFlags]::None,
+        [System.Security.AccessControl.AccessControlType]::Allow)
+    $acl.SetAccessRule($rule)
+    [System.IO.Directory]::SetAccessControl($root, $acl)
+    return $root
+}
+
+function Remove-GhostWorkspaceRecoveryTransaction {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if (-not [System.IO.Directory]::Exists($Path) -or
+        ([System.IO.File]::GetAttributes($Path) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw 'A recovery transaction directory could not be safely cleaned.'
+    }
+    foreach ($file in [System.IO.Directory]::GetFiles($Path)) {
+        if (([System.IO.File]::GetAttributes($file) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'A recovery transaction contains an unsupported reparse point.'
+        }
+        [System.IO.File]::Delete($file)
+    }
+    foreach ($directory in [System.IO.Directory]::GetDirectories($Path)) {
+        throw 'A recovery transaction contains an unexpected nested directory.'
+    }
+    [System.IO.Directory]::Delete($Path, $false)
+}
+
+function Get-GhostWorkspaceRecoveryUsage {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$RecoveryRoot)
+
+    $limit = 100MB
+    $cutoff = [DateTime]::UtcNow.AddDays(-7)
+    $used = [long]0
+    foreach ($directory in [System.IO.Directory]::GetDirectories($RecoveryRoot)) {
+        if (([System.IO.File]::GetAttributes($directory) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'The local recovery store contains an unsupported reparse point.'
+        }
+        $info = New-Object System.IO.DirectoryInfo($directory)
+        if ($info.LastWriteTimeUtc -lt $cutoff) {
+            Remove-GhostWorkspaceRecoveryTransaction -Path $directory
+            continue
+        }
+        foreach ($file in [System.IO.Directory]::GetFiles($directory)) {
+            if (([System.IO.File]::GetAttributes($file) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw 'The local recovery store contains an unsupported reparse point.'
+            }
+            $used += (New-Object System.IO.FileInfo($file)).Length
+            if ($used -gt $limit) {
+                throw 'The 100 MiB local recovery limit is exhausted; no workspace files were changed.'
+            }
+        }
+    }
+    return $used
+}
+
+function Invoke-GhostWorkspaceEditTransaction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][object]$Workspace,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Changes,
+        [Parameter(Mandatory = $true)][scriptblock]$Approval,
+        [System.Threading.CancellationToken]$CancellationToken = [System.Threading.CancellationToken]::None
+    )
+
+    if ($Changes.Count -lt 1 -or $Changes.Count -gt 5) {
+        throw 'An edit transaction must contain between one and five files.'
+    }
+    $entry = Get-GhostWorkspaceRegistryEntry -Workspace $Workspace
+    $prepared = New-Object 'System.Collections.Generic.List[object]'
+    $seenPaths = @{}
+    try {
+        foreach ($change in $Changes) {
+            if ($change -isnot [System.Management.Automation.PSCustomObject]) {
+                throw 'AGENTZERO rejected a malformed edit change.'
+            }
+            $path = Get-GhostObjectProperty -Object $change -Name 'path'
+            $newText = Get-GhostObjectProperty -Object $change -Name 'content'
+            $propertyNames = @($change.PSObject.Properties | ForEach-Object { $_.Name })
+            if ($propertyNames.Count -ne 2 -or $propertyNames -cnotcontains 'path' -or
+                $propertyNames -cnotcontains 'content' -or
+                $path -isnot [string] -or $newText -isnot [string]) {
+                throw 'AGENTZERO rejected a malformed edit change.'
+            }
+            $resolved = Assert-GhostWorkspacePathForAccess -Workspace $Workspace -RelativePath $path
+            if ($resolved.Segments.Count -eq 0) {
+                throw 'The workspace root cannot be replaced by an edit.'
+            }
+            foreach ($segment in $resolved.Segments) {
+                if ($segment -match '[\x00-\x1f<>:"|?*]') {
+                    throw 'AGENTZERO rejected a path with terminal or Windows metacharacters.'
+                }
+            }
+            $canonicalKey = $resolved.RelativePath.ToLowerInvariant()
+            if ($seenPaths.ContainsKey($canonicalKey)) {
+                throw 'An edit transaction cannot target the same file more than once.'
+            }
+            $seenPaths[$canonicalKey] = $true
+
+            $parentSegments = @()
+            if ($resolved.Segments.Count -gt 1) {
+                $parentSegments = @($resolved.Segments[0..($resolved.Segments.Count - 2)])
+            }
+            $parentResult = Get-GhostWorkspaceDirectoryForEdit -WorkspaceEntry $entry -Segments $parentSegments
+            $parent = $parentResult.Handle
+            $ownsParentHandle = $parentResult.OwnsHandle
+            $item = $null
+            try {
+                $snapshot = Get-GhostWorkspaceEditSnapshot -WorkspaceEntry $entry -ParentHandle $parent -Name $resolved.Segments[-1] -RelativePath $resolved.RelativePath -AllowMissing
+                $bytes = Get-GhostWorkspaceEditBytes -Text $newText -ExistingBytes $(if ($snapshot.Exists) { $snapshot.Bytes } else { $null })
+                if ($snapshot.Exists -and $newText -ceq $snapshot.Text) {
+                    throw 'The proposed edit does not change the selected file.'
+                }
+                $item = [pscustomobject]@{
+                    RelativePath = $resolved.RelativePath
+                    Name = $resolved.Segments[-1]
+                    ParentHandle = $parent
+                    OwnsParentHandle = $ownsParentHandle
+                    ParentFileId = [GhostZeroWorkspaceNativePath]::GetHandleInfo($parent).FileId
+                    Exists = $snapshot.Exists
+                    OriginalBytes = $snapshot.Bytes
+                    OriginalText = $snapshot.Text
+                    OriginalHash = $snapshot.Hash
+                    OriginalFileId = $snapshot.FileId
+                    NewText = $newText
+                    NewBytes = $bytes
+                    NewHash = $null
+                    StagedHandle = $null
+                    StagedName = $null
+                    InstalledFileId = $null
+                    Applied = $false
+                    State = 'pending'
+                }
+                $sha = [System.Security.Cryptography.SHA256]::Create()
+                try {
+                    $item.NewHash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()
+                }
+                finally { $sha.Dispose() }
+                $parent = $null
+                $ownsParentHandle = $false
+                $prepared.Add($item)
+            }
+            finally {
+                if ($ownsParentHandle -and $null -ne $parent) { $parent.Dispose() }
+            }
+        }
+
+        $diffs = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($item in $prepared) {
+            $oldText = if ($item.Exists) { $item.OriginalText } else { '' }
+            $diffs.Add((Get-GhostWorkspaceUnifiedDiff -RelativePath $item.RelativePath -OldText $oldText -NewText $item.NewText))
+        }
+        $preview = [pscustomobject]@{
+            Files = @($prepared | ForEach-Object { [pscustomobject]@{ Path = $_.RelativePath; Exists = $_.Exists } })
+            Diff = ($diffs -join '')
+        }
+        if ($CancellationToken.IsCancellationRequested) {
+            throw [System.OperationCanceledException]::new('Edit cancelled before approval.')
+        }
+        if (-not [bool](& $Approval $preview)) {
+            return [pscustomobject]@{
+                status = 'not_applied'
+                message = 'The edit was not approved; no workspace files were changed.'
+                files = @($prepared | ForEach-Object { [pscustomobject]@{ path = $_.RelativePath; state = 'not_applied' } })
+                recovery_id = $null
+            }
+        }
+
+        if ($CancellationToken.IsCancellationRequested) {
+            throw [System.OperationCanceledException]::new('Edit cancelled before staging.')
+        }
+        $recoveryRoot = Get-GhostWorkspaceRecoveryRoot -WorkspaceRoot $entry.RootPath
+        $recoveryUsed = Get-GhostWorkspaceRecoveryUsage -RecoveryRoot $recoveryRoot
+        $backupBytes = [long]0
+        foreach ($item in $prepared) { if ($item.Exists) { $backupBytes += $item.OriginalBytes.Length } }
+        if ($recoveryUsed + $backupBytes -gt 100MB) {
+            throw 'The 100 MiB local recovery limit is exhausted; no workspace files were changed.'
+        }
+
+        $recoveryId = [Guid]::NewGuid().ToString('N')
+        $recoveryPath = [System.IO.Path]::Combine($recoveryRoot, $recoveryId)
+        [void][System.IO.Directory]::CreateDirectory($recoveryPath)
+        $manifest = New-Object 'System.Collections.Generic.List[object]'
+        try {
+            for ($index = 0; $index -lt $prepared.Count; $index++) {
+                $item = $prepared[$index]
+                if ($item.Exists) {
+                    [System.IO.File]::WriteAllBytes([System.IO.Path]::Combine($recoveryPath, "$index.bin"), $item.OriginalBytes)
+                }
+                $manifest.Add([pscustomobject]@{
+                    path = $item.RelativePath
+                    existed = $item.Exists
+                    original_sha256 = $item.OriginalHash
+                    replacement_sha256 = $item.NewHash
+                })
+            }
+            [System.IO.File]::WriteAllText(
+                [System.IO.Path]::Combine($recoveryPath, 'manifest.json'),
+                (ConvertTo-Json -InputObject @($manifest.ToArray()) -Depth 4 -Compress),
+                [System.Text.UTF8Encoding]::new($false))
+        }
+        catch {
+            Remove-GhostWorkspaceRecoveryTransaction -Path $recoveryPath
+            throw 'Recovery copies could not be staged; no workspace files were changed.'
+        }
+
+        try {
+            foreach ($item in $prepared) {
+                if ($CancellationToken.IsCancellationRequested) {
+                    throw [System.OperationCanceledException]::new('Edit cancelled before commit.')
+                }
+                $parentInfo = [GhostZeroWorkspaceNativePath]::GetHandleInfo($item.ParentHandle)
+                if ($parentInfo.FileId -ne $item.ParentFileId -or
+                    $parentInfo.VolumeSerialNumber -ne $entry.RootVolumeSerialNumber) {
+                    throw [System.IO.IOException]::new('A workspace edit directory changed identity.')
+                }
+                $current = Get-GhostWorkspaceEditSnapshot -WorkspaceEntry $entry -ParentHandle $item.ParentHandle -Name $item.Name -RelativePath $item.RelativePath -AllowMissing
+                if ($item.Exists) {
+                    if (-not $current.Exists -or $current.FileId -ne $item.OriginalFileId -or $current.Hash -cne $item.OriginalHash) {
+                        throw [System.IO.IOException]::new('A workspace file changed after the edit preview; the transaction was aborted.')
+                    }
+                }
+                elseif ($current.Exists) {
+                    throw [System.IO.IOException]::new('A new workspace target appeared after the edit preview; the transaction was aborted.')
+                }
+
+                $item.StagedName = '.ghostzero-stage-' + [Guid]::NewGuid().ToString('N') + '.tmp'
+                $item.StagedHandle = [GhostZeroWorkspaceNativePath]::CreateStagedFile($item.ParentHandle, $item.StagedName)
+                [GhostZeroWorkspaceNativePath]::WriteStagedFile($item.StagedHandle, $item.NewBytes)
+                $stagedInfo = [GhostZeroWorkspaceNativePath]::GetHandleInfo($item.StagedHandle)
+                if (($stagedInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or
+                    $stagedInfo.NumberOfLinks -gt 1 -or $stagedInfo.Length -ne $item.NewBytes.Length) {
+                    throw [System.IO.IOException]::new('A staged workspace replacement failed identity verification.')
+                }
+            }
+            foreach ($item in $prepared) {
+                Invoke-GhostWorkspaceTestSeam -Stage 'BeforeEditReplace' -Data $item
+                if ($CancellationToken.IsCancellationRequested) {
+                    throw [System.OperationCanceledException]::new('Edit cancelled during commit.')
+                }
+                $current = Get-GhostWorkspaceEditSnapshot -WorkspaceEntry $entry -ParentHandle $item.ParentHandle -Name $item.Name -RelativePath $item.RelativePath -AllowMissing
+                if ($item.Exists) {
+                    if (-not $current.Exists -or $current.FileId -ne $item.OriginalFileId -or $current.Hash -cne $item.OriginalHash) {
+                        throw [System.IO.IOException]::new('A workspace file changed immediately before replacement.')
+                    }
+                }
+                elseif ($current.Exists) {
+                    throw [System.IO.IOException]::new('A new workspace target appeared immediately before replacement.')
+                }
+                [GhostZeroWorkspaceNativePath]::RenameRelative($item.StagedHandle, $item.ParentHandle, $item.Name, $item.Exists)
+                $item.Applied = $true
+                $item.State = 'applied'
+                $item.InstalledFileId = [GhostZeroWorkspaceNativePath]::GetHandleInfo($item.StagedHandle).FileId
+                $item.StagedHandle.Dispose()
+                $item.StagedHandle = $null
+                $verified = Get-GhostWorkspaceEditSnapshot -WorkspaceEntry $entry -ParentHandle $item.ParentHandle -Name $item.Name -RelativePath $item.RelativePath
+                if ($verified.Hash -cne $item.NewHash -or $verified.FileId -ne $item.InstalledFileId) {
+                    throw [System.IO.IOException]::new('A workspace replacement failed post-write verification.')
+                }
+                $item.State = 'verified'
+            }
+        }
+        catch {
+            $failure = $_
+            Write-Verbose ("Edit transaction failure: " + $failure.Exception.Message)
+            $rollbackFailed = $false
+            for ($index = $prepared.Count - 1; $index -ge 0; $index--) {
+                $item = $prepared[$index]
+                if (-not $item.Applied) { continue }
+                try {
+                    $current = Get-GhostWorkspaceEditSnapshot -WorkspaceEntry $entry -ParentHandle $item.ParentHandle -Name $item.Name -RelativePath $item.RelativePath -AllowMissing
+                    if (-not $current.Exists -or $current.FileId -ne $item.InstalledFileId -or $current.Hash -cne $item.NewHash) {
+                        throw 'The installed file changed before rollback.'
+                    }
+                    if ($item.Exists) {
+                        $rollbackName = '.ghostzero-rollback-' + [Guid]::NewGuid().ToString('N') + '.tmp'
+                        $rollbackHandle = [GhostZeroWorkspaceNativePath]::CreateStagedFile($item.ParentHandle, $rollbackName)
+                        $rollbackInstalled = $false
+                        try {
+                            [GhostZeroWorkspaceNativePath]::WriteStagedFile($rollbackHandle, $item.OriginalBytes)
+                            [GhostZeroWorkspaceNativePath]::RenameRelative($rollbackHandle, $item.ParentHandle, $item.Name, $true)
+                            $rollbackInstalled = $true
+                        }
+                        finally {
+                            if ($null -ne $rollbackHandle) {
+                                if (-not $rollbackInstalled) {
+                                    try { [GhostZeroWorkspaceNativePath]::DeleteFileByHandle($rollbackHandle) }
+                                    catch { Write-Warning 'An uninstalled rollback staging file could not be removed safely.' }
+                                }
+                                $rollbackHandle.Dispose()
+                            }
+                        }
+                        $restored = Get-GhostWorkspaceEditSnapshot -WorkspaceEntry $entry -ParentHandle $item.ParentHandle -Name $item.Name -RelativePath $item.RelativePath
+                        $originalHash = $item.OriginalHash
+                        if ($restored.Hash -cne $originalHash) { throw 'The original workspace file could not be verified after rollback.' }
+                        $item.State = 'rolled_back'
+                    }
+                    else {
+                        $deleteHandle = [GhostZeroWorkspaceNativePath]::OpenRelativeForDelete($item.ParentHandle, $item.Name)
+                        try {
+                            $deleteInfo = [GhostZeroWorkspaceNativePath]::GetHandleInfo($deleteHandle)
+                            if ($deleteInfo.FileId -ne $item.InstalledFileId) {
+                                throw 'The newly created workspace file changed before rollback.'
+                            }
+                            [GhostZeroWorkspaceNativePath]::DeleteFileByHandle($deleteHandle)
+                        }
+                        finally { $deleteHandle.Dispose() }
+                        $item.State = 'rolled_back'
+                    }
+                }
+                catch {
+                    $item.State = 'recovery_required'
+                    $rollbackFailed = $true
+                }
+            }
+            $status = if ($rollbackFailed) { 'partial_failure' } else { 'rolled_back' }
+            return [pscustomobject]@{
+                status = $status
+                message = if ($rollbackFailed) { 'The transaction failed and one or more files require recovery from the retained snapshot.' } else { 'The transaction failed; applied files were rolled back and verified.' }
+                files = @($prepared | ForEach-Object { [pscustomobject]@{ path = $_.RelativePath; state = $_.State } })
+                recovery_id = $recoveryId
+                recovery_path = $recoveryPath
+                error = 'The workspace edit transaction did not complete successfully.'
+            }
+        }
+
+        return [pscustomobject]@{
+            status = 'applied'
+            message = 'All approved edits were atomically installed and verified.'
+            files = @($prepared | ForEach-Object { [pscustomobject]@{ path = $_.RelativePath; state = $_.State; sha256 = $_.NewHash } })
+            recovery_id = $recoveryId
+            recovery_path = $recoveryPath
+        }
+    }
+    finally {
+        foreach ($item in $prepared) {
+            if ($null -ne $item.StagedHandle) {
+                try {
+                    [GhostZeroWorkspaceNativePath]::DeleteFileByHandle($item.StagedHandle)
+                }
+                catch { Write-Warning 'A temporary edit staging file could not be removed safely; inspect the selected workspace before continuing.' }
+                $item.StagedHandle.Dispose()
+            }
+            if ($item.OwnsParentHandle -and $null -ne $item.ParentHandle) { $item.ParentHandle.Dispose() }
+            $item.OriginalBytes = $null
+            $item.NewBytes = $null
+        }
     }
 }
 

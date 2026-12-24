@@ -279,6 +279,8 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $workspace.RootPath '.env.local'), 'PASSWORD=not-for-model', [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText((Join-Path $workspace.RootPath 'id_rsa'), 'private key data', [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText((Join-Path $workspace.RootPath 'appsettings.json'), '{"api_key":"ghp_abcdefghijklmnopqrstuvwxyz123456"}', [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Join-Path $workspace.RootPath 'database.config'), 'DATABASE_URL=postgresql://ghost_user:db-secret-123@db.example.internal:5432/ghostzero', [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Join-Path $workspace.RootPath 'connection.config'), 'Server=db.example.internal;User ID=ghost_user;Password=db-secret-123;Database=ghostzero', [System.Text.UTF8Encoding]::new($false))
     Assert-GhostFsThrows 'environment credential variants are blocked' {
         Read-GhostWorkspaceFile -Workspace $workspace -RelativePath '.env.local'
     } 'credentials'
@@ -287,6 +289,12 @@ try {
     } 'private key'
     Assert-GhostFsThrows 'configuration content containing a credential is not exposed' {
         Read-GhostWorkspaceFile -Workspace $workspace -RelativePath 'appsettings.json'
+    } 'credentials'
+    Assert-GhostFsThrows 'DATABASE_URL connection credentials are not exposed' {
+        Read-GhostWorkspaceFile -Workspace $workspace -RelativePath 'database.config'
+    } 'credentials'
+    Assert-GhostFsThrows 'inline SQL connection-string credentials are not exposed' {
+        Read-GhostWorkspaceFile -Workspace $workspace -RelativePath 'connection.config'
     } 'credentials'
     $sensitiveSearch = Search-GhostWorkspaceText -Workspace $workspace -Query 'ghp_'
     Assert-GhostFs 'search does not return credential-like content' ($sensitiveSearch.Matches.Count -eq 0)
@@ -478,25 +486,39 @@ try {
     $junctionRacePath = Join-Path $script:FixtureRoot 'junction-substitution'
     $junctionRaceOutside = Join-Path $script:FixtureRoot 'junction-substitution-outside'
     $junctionRaceMoved = Join-Path $script:FixtureRoot 'junction-substitution-moved'
+    $junctionRaceStaged = Join-Path $script:FixtureRoot 'junction-substitution-staged'
     [void][System.IO.Directory]::CreateDirectory((Join-Path $junctionRacePath 'child-dir'))
     [void][System.IO.Directory]::CreateDirectory($junctionRaceOutside)
     [System.IO.File]::WriteAllText((Join-Path $junctionRaceOutside 'external-sentinel.txt'), 'external-junction-sentinel', [System.Text.UTF8Encoding]::new($false))
-    $junctionRace = Invoke-GhostFsControlledOperation -WorkspacePath $junctionRacePath -Operation 'listing' -HookStage 'BeforeChildOpen' -HookName 'child-dir' -Mutation {
+    try {
+        New-Item -ItemType Junction -Path $junctionRaceStaged -Target $junctionRaceOutside -ErrorAction Stop | Out-Null
+        $script:LinkPaths.Add($junctionRaceStaged)
+    }
+    catch {
+        $script:Skipped++
+        Write-Host "SKIP junction substitution fixture unavailable: $($_.Exception.GetType().Name): $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    $junctionRace = if ([System.IO.Directory]::Exists($junctionRaceStaged)) {
+        Invoke-GhostFsControlledOperation -WorkspacePath $junctionRacePath -Operation 'listing' -HookStage 'BeforeChildOpen' -HookName 'child-dir' -Mutation {
         try {
             [System.IO.Directory]::Move((Join-Path $junctionRacePath 'child-dir'), $junctionRaceMoved)
-            New-Item -ItemType Junction -Path (Join-Path $junctionRacePath 'child-dir') -Target $junctionRaceOutside -ErrorAction Stop | Out-Null
+            [System.IO.Directory]::Move($junctionRaceStaged, (Join-Path $junctionRacePath 'child-dir'))
             return $true
         }
         catch {
             return $false
         }
-    }.GetNewClosure()
-    Assert-GhostFs 'junction substitution between enumeration and open fails closed' (
-        $junctionRace.ReachedHook -and
-        $junctionRace.MutationSucceeded -and
-        -not $junctionRace.WorkerResult.Success -and
-        ($junctionRace.WorkerResult.Error -notmatch 'external-sentinel')
-    )
+        }.GetNewClosure()
+    }
+    else { $null }
+    if ($null -ne $junctionRace) {
+        Assert-GhostFs 'junction substitution between enumeration and open fails closed' (
+            $junctionRace.ReachedHook -and
+            $junctionRace.MutationSucceeded -and
+            -not $junctionRace.WorkerResult.Success -and
+            ($junctionRace.WorkerResult.Error -notmatch 'external-sentinel')
+        )
+    }
 
     $symlinkRacePath = Join-Path $script:FixtureRoot 'symlink-substitution'
     $symlinkRaceOutside = Join-Path $script:FixtureRoot 'symlink-substitution-outside'
@@ -616,6 +638,14 @@ try {
         Assert-GhostFsThrows 'hard links to files outside the workspace are rejected' {
             Read-GhostWorkspaceFile -Workspace $workspace -RelativePath 'hard-link.txt'
         } 'multiple hard links'
+        Assert-GhostFsThrows 'hard-linked files cannot be edited through the workspace' {
+            Invoke-GhostWorkspaceEditTransaction -Workspace $workspace -Changes @(
+                [pscustomobject]@{ path = 'hard-link.txt'; content = 'edited-through-link' }
+            ) -Approval { param($Preview) return $true }
+        } 'multiple hard links'
+        Assert-GhostFs 'hard-link edit rejection preserves the external target' (
+            [System.IO.File]::ReadAllText($hardLinkSource) -eq 'outside'
+        )
     }
     else {
         $script:Skipped++

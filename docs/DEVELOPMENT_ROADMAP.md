@@ -1,23 +1,49 @@
 # Development Roadmap
 
-**Status:** Troubleshooting MVP, Agent Orchestration Prototype, Phase 2.1 handle-based filesystem adapter, and Phase 3 read-only GHOST model/tool loop are implemented. Live Groq tool-calling behavior and interactive Ctrl+C delivery/cleanup remain unverified.
+**Product direction:** GHOSTZERO's primary product is a portable intelligent orchestration Skill for existing AI coding agents. The PowerShell 5.1 runtime and Phases 1–4 remain an optional standalone reference and development/test environment.
 
-## Implemented baseline
-1. Windows PowerShell 5.1 CLI, direct Groq adapter, BYOK, multiline troubleshooting input, text-only suggestions, and fixed approval-gated read-only diagnostics.
-2. Agent Zero orchestration prototype: three concurrent troubleshooting specialists and one sequential Fix Engineer synthesis; four-request normal-task ceiling.
-3. Mock test suite reports 42 passed, 0 failed. No live provider request was made for the latest orchestration verification. Ctrl+C interactive delivery and cleanup remain unverified.
+## Implemented foundation
 
-## Phase 2 and Phase 3 status
-1. **Phase 2: bounded filesystem adapter — COMPLETE.** Explicit workspace selection, exclusions, bounded read/list/search, local tests. No model integration.
-2. **Phase 2.1: handle-based workspace security — COMPLETE.** Pin the selected root by native handle and file identity; enumerate directories and open children relative to verified parent handles; reject reparse points and multiply hard-linked files; fail closed outside fixed local NTFS. No path-based fallback.
-3. **Phase 3: GHOST read-only agent loop — IMPLEMENTED.** Groq tool-call requests are validated by deterministic AGENTZERO and routed only to the existing list/read/search adapter functions. Explicit workspace disclosure and `SEND` consent, strict schemas/relative paths, state transitions, cancellation, eight model-call/eight filesystem-action ceilings, 12,000-token input estimate, 1,800-token output cap, and no retries. Mocked suite: 28 passed, 0 failed on both 32-bit and 64-bit Windows PowerShell 5.1.
-4. **Phase 2.2: broker and single-agent loop — COMPLETE by Phase 3 implementation.** Broker has no edit or process capability.
-5. **Phase 2.3: diff-based edit engine — NOT STARTED.** Preview/approval, hash-based concurrent-change detection, staged multi-file edits, verified recovery/rollback, truthful partial-failure reporting.
-6. **Phase 2.4: verification engine — NOT STARTED.** Structured executable/argument requests without shell intermediary; exact per-run approval; bounded duration/output; test/build results returned as untrusted data.
-7. **Phase 2.5: skills — NOT STARTED.** Built-in parser for local `skill.json` and `instructions.md`; explicit selection/review; no scripts or permission grants.
-8. **Regression and hardening:** agent suite 28/28, filesystem suite 44/44, and troubleshooting/orchestration suite 42/42 passed on both 32-bit and 64-bit Windows PowerShell 5.1. Live Groq validation remains separate and opt-in.
-9. **Later:** evaluate specialist coding agents only after the single-agent workflow works; dispatch only independent work. The eight-call per-task cap is a hard ceiling, not a target.
+- **Phases 1–4 — IMPLEMENTED:** Troubleshooting MVP and Agent Orchestration Prototype; Phase 2.1 handle-based filesystem security; Phase 3 GHOST model/tool loop; Phase 4 approval-gated edit transactions. Preserve these as the compatibility and regression baseline.
+- **Unverified behavior:** Live Groq tool-calling/provider behavior and interactive Ctrl+C delivery/cleanup remain unverified. Phase 4 retains its documented narrow same-user check-to-rename race.
 
-## Approved resource and scope constraints
-Retain Groq/BYOK, PowerShell 5.1, built-in facilities, no database, Docker, infrastructure, Rust migration, or new dependencies without justified approval. Preserve existing troubleshooting and orchestration behavior. Maintain the 3 GB total storage ceiling; future recovery copies are bounded to 100 MiB/seven days and stored outside the repository. Phase 3 currently remains read-only; do not proceed to editing, process execution, verification, skills, or coding-specialist agents without explicit approval.
+## Planned and deferred milestones
 
+### Phase 5 — optional verification infrastructure (DEFERRED)
+
+The original structured, approval-gated process execution and verification design is not discarded, but implementation is deferred until a concrete standalone or integration need exists. Use host-native execution and verification in Skill integrations; do not duplicate host capabilities. If GHOSTZERO owns execution, preserve structured executable/argument validation, explicit per-invocation approval, execution/output/time limits, cancellation, secret/environment isolation, and truthful results. This phase has not started.
+
+### Phase 6.1 — initial Codex Skill (IMPLEMENTED; delegation proof incomplete)
+
+- Repository-level Skill: `.agents/skills/ghost/SKILL.md`, with portable orchestration guidance and a capability snapshot contract.
+- Codex CLI 0.169.0 discovered and explicitly invoked the Skill. A trivial task skipped delegation; a dependent parser/caller scenario used sequential Planner, Analyst, Reviewer, and Integrator passes in one primary agent.
+- A native two-specialist review was attempted after Codex reported `multi_agent_v2` enabled, but agent creation failed with `invalid thread-store request: no rollout found`. No results were collected and parallel execution was not demonstrated.
+- The capability adapter is currently a logical contract in the Skill, not a separate executable adapter. Codex is the only integration target so far.
+
+### Phase 6 — FROZEN
+
+The initial Codex Skill is the only integration in scope for this release. Do not resume host-adapter or distribution work as part of release preparation. Other integrations require separate approval; native parallel delegation remains unverified.
+
+### Phase 7.1 — Skill orchestration workflow (IMPLEMENTED)
+
+The existing Codex Skill implements task assessment, dependency-aware planning, delegation decisions, bounded non-overlapping handoffs, context minimization, capability-aware execution choice, result reconciliation, and verification honesty. Phase 6 remains frozen; native parallel delegation is unverified.
+
+### Phase 7.2 — comparative benchmark (INCOMPLETE)
+
+The five-task A/B benchmark has no valid completed results. Do not claim workflow-quality, token, or efficiency improvements.
+
+### Phase 7.2R — benchmark recovery runner (EXPERIMENTAL / UNSAFE)
+
+Synthetic recovery checks were reported as passing, but the integration investigation found that the runner source fails parsing in PowerShell 7.7.1 and lacks reliable Codex process cancellation. A harmless live command event was observed but execution failed with access denied in the isolated temporary workspace. The runner is not approved for routine execution.
+
+### Remaining Phase 7 work (PLANNED)
+
+Any further orchestration changes require separate approval and concrete host evidence. Continue to account for coordination overhead and context/token costs; more agents are not inherently better. Do not claim parallel execution without observed independent workers and collected results.
+
+## Future distribution and open decisions
+
+The portable contract and initial Codex Skill exist. Native Codex delegation remains unverified; do not advertise it as supported. Phase 6 is frozen. Any future host integration requires separate approval. Open decisions include distribution beyond repository-level Codex Skills, concrete host capability APIs, optional state persistence/ownership, and comparable budget estimation across hosts. These are not release tasks and remain separate from the optional standalone PowerShell runtime.
+
+## Constraints
+
+Preserve Phases 1–4, Groq/BYOK troubleshooting behavior, PowerShell 5.1 standalone availability, and the 3 GB GHOSTZERO project/dependency footprint ceiling. No mandatory database, Docker, local LLM, GUI, or Rust migration. Do not implement Phases 5–7 without their respective approval; Phase 5 remains deferred by default.

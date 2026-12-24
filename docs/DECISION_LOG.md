@@ -50,13 +50,13 @@ Python, Rust, Tokio, Clap, Tauri 2, React, TypeScript, Tailwind CSS, SQLite, and
 - **Approval:** User's implementation request authorized this prototype.
 
 ### D-007: Terminal coding-agent architecture
-- **Status:** APPROVED architecture; Phase 2.1 filesystem foundation and Phase 3 read-only agent loop implemented; later components not started.
+- **Status:** APPROVED architecture; Phase 2.1 filesystem foundation, Phase 3 agent loop, and Phase 4 editing implemented; later components not started.
 - **Date:** 2026-12-21.
 - **Context:** The existing troubleshooting assistant and orchestration prototype are not a coding agent. The product direction is a terminal-first coding environment while preserving those existing capabilities.
 - **Decision:** Approve GHOST as the user-facing coding agent, deterministic AGENTZERO policy/task controller, bounded Filesystem Adapter, Tool Broker, diff-based Edit Engine, approved Verification Engine, local reviewed instruction-only Skills, and later specialist coding agents after the single-agent workflow works.
 - **Security requirements:** Explicit workspace selection; Windows path canonicalization, rejection of traversal/reparse points and multiply hard-linked files, and access-time revalidation. Multi-file edits require staged/verified recovery and truthful partial-failure reporting. Process execution uses structured executable-plus-arguments with no shell intermediary. Eight model calls is a hard task ceiling, not a target; no automatic retries or unnecessary agent calls.
 - **Initial limits:** 200 directory entries/listing, depth 3, 1 MiB/file, 16 KiB extracted text/file, 20 files and 48,000 context characters/request, 12,000 estimated input tokens and 2,000 output tokens/request; eight read/search actions, five files/edit transaction, three process runs/task; recovery 100 MiB/seven days. Token estimation is approximate.
-- **Consequences and risks:** Preserve current troubleshooting MVP and four-request orchestration prototype. Phase 2.1's local filesystem foundation and Phase 3's read-only GHOST model/tool loop are implemented; editing, process execution, verification, skills, and coding-specialist agents remain planned. Keep PowerShell 5.1 and Groq; no database, Docker, infrastructure, Rust migration, or new dependency is approved. Continue to enforce the 3 GB total storage ceiling.
+- **Consequences and risks:** Preserve current troubleshooting MVP and four-request orchestration prototype. Phase 2.1's local filesystem foundation, Phase 3 GHOST loop, and Phase 4 controlled editing are implemented; process execution, verification, skills, and coding-specialist agents remain planned. D-011 records edit behavior and its concurrency limits. Keep PowerShell 5.1 and Groq; no database, Docker, infrastructure, Rust migration, or new dependency is approved. Continue to enforce the 3 GB total storage ceiling.
 - **Approval:** User-approved Phase 1 architecture and security adjustments, 2026-12-21.
 
 ### D-010: Read-only GHOST model/tool execution loop
@@ -67,6 +67,14 @@ Python, Rust, Tokio, Clap, Tauri 2, React, TypeScript, Tailwind CSS, SQLite, and
 - **Consequences and risks:** The default CLI entry starts GHOST; `-Mode Troubleshoot` retains the earlier troubleshooting MVP. This phase does not verify live Groq support, model behavior, or interactive Ctrl+C delivery. The existing pinned-handle adapter remains the sole filesystem boundary.
 - **Verification:** Agent suite: 28 passed, 0 failed; filesystem suite: 44 passed, 0 failed, 0 skipped; troubleshooting/orchestration suite: 42 passed, 0 failed. All ran in both 32-bit and 64-bit Windows PowerShell 5.1. No live Groq request or dependency installation.
 - **Approval:** User's Phase 3 implementation request.
+
+### D-011: Controlled code editing
+- **Status:** APPROVED and implemented as Phase 4.
+- **Context:** The Phase 3 agent could inspect a project but could not perform user-requested code changes. Editing must reuse the pinned-handle adapter and deterministic AGENTZERO controller rather than adding path-based writes or process execution.
+- **Decision:** Add only the `propose_edit` tool. It accepts one to five eligible existing/new text-file replacements with exact schemas, displays the complete diff locally, and requires exact per-transaction `APPLY` approval. Stage and replace through verified parent handles, preserve supported encodings, retain user-ACL-protected recovery copies outside the workspace (100 MiB/seven days), verify applied identity/hash, and attempt reverse rollback with truthful per-file states. Cancellation during commit triggers rollback before any subsequent model call. No delete, shell, process, build/test, dependency, Git, skill, or specialist-agent tool is added.
+- **Consequences and risks:** Workspace containment continues to rely on Phase 2.1 handles and no path-based workspace fallback. File identity/hash is checked immediately before rename, but Windows does not provide an atomic compare-and-swap against the observed target identity; a narrow concurrent same-user check-to-rename race remains. Local recovery path checks/ACLs do not defend against privileged or same-user tampering. Pattern-based secret detection is incomplete. Keep the eight-model-call/eight-total-tool-action limits and no-new-dependency constraint.
+- **Verification:** Mocked temporary-directory tests cover diff approval/decline, new/existing files, stale changes, multi-file rollback, cancellation, sensitive/excluded paths, hard-link rejection, and handle/staging cleanup. Final counts and architecture bitness results are recorded in `CURRENT_STATUS.md`; no live API request is part of verification.
+- **Approval:** User's Phase 4 controlled code editing implementation request.
 
 ### D-008: Bounded local filesystem adapter
 - **Status:** APPROVED and implemented as the initial Phase 2 adapter; its path-based traversal is superseded by D-009.

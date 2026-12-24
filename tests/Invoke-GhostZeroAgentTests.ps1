@@ -36,6 +36,15 @@ function New-GhostAgentToolCall {
     }
 }
 
+function New-GhostAgentEditToolCall {
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Changes,
+        [string]$Id = ('call_' + [Guid]::NewGuid().ToString('N'))
+    )
+    $arguments = ConvertTo-Json -InputObject ([pscustomobject]@{ changes = @($Changes) }) -Depth 8 -Compress
+    return New-GhostAgentToolCall -Name 'propose_edit' -Arguments $arguments -Id $Id
+}
+
 function New-GhostAgentToolResponse {
     param([object[]]$ToolCalls)
     return [pscustomobject]@{
@@ -86,7 +95,8 @@ function Invoke-GhostAgentScenario {
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Responses,
         [string]$Request = 'Inspect the selected project and explain the relevant structure.',
         [System.Threading.CancellationToken]$CancellationToken = [System.Threading.CancellationToken]::None,
-        [scriptblock]$Transport
+        [scriptblock]$Transport,
+        [scriptblock]$EditApproval
     )
 
     $workspacePath = Join-Path $script:FixtureRoot ($Name + '-' + [Guid]::NewGuid().ToString('N'))
@@ -97,7 +107,7 @@ function Invoke-GhostAgentScenario {
     $mock = if ($null -eq $Transport) { New-GhostAgentMockTransport -Responses $Responses } else { [pscustomobject]@{ Transport = $Transport; Requests = (New-Object 'System.Collections.Generic.List[object]') } }
     $task = $null
     try {
-        $task = Invoke-GhostAgentLoop -ApiKey 'test-only-key' -Request $Request -Workspace $workspace -CancellationToken $CancellationToken -Transport $mock.Transport
+        $task = Invoke-GhostAgentLoop -ApiKey 'test-only-key' -Request $Request -Workspace $workspace -CancellationToken $CancellationToken -Transport $mock.Transport -EditApproval $EditApproval
         $adapterActions = $entry.Actions
     }
     finally {
@@ -133,9 +143,9 @@ try {
     $firstToolMessage = @($secondRequestMessages | Where-Object { $_.role -eq 'tool' })[0]
     $readToolMessage = @($thirdRequestMessages | Where-Object { $_.role -eq 'tool' } | Select-Object -Last 1)[0]
     $firstTools = @($projectRequests[0].tools | ForEach-Object { $_.function.name })
-    Assert-GhostAgent 'initial request includes original task and exactly three read-only tools' (
+    Assert-GhostAgent 'initial request includes original task and only the four permitted tools' (
         $projectRequests[0].messages[1].content -eq 'Explain the project entry point.' -and
-        (($firstTools -join ',') -eq 'list_files,read_file,search_files') -and
+        (($firstTools -join ',') -eq 'list_files,read_file,search_files,propose_edit') -and
         $projectRequests[0].tool_choice -eq 'auto' -and
         $projectRequests[0].max_completion_tokens -eq 1800
     )
@@ -160,6 +170,10 @@ try {
     )
     Close-GhostWorkspaceContext -Workspace $projectWorkspace
     Assert-GhostAgent 'workspace root handle is closed after the completed task' $projectRootHandle.IsClosed
+    Assert-GhostAgent 'GHOST exposes the explicit edit proposal tool alongside bounded inspection' (
+        @((Get-GhostCodingAgentToolDefinitions | ForEach-Object { $_.function.name }) -join ',') -eq 'list_files,read_file,search_files,propose_edit' -and
+        (Get-GhostCodingAgentSystemPrompt) -match 'exact approval'
+    )
     $agentToolSource = (Get-Command Invoke-GhostAgentTool).ScriptBlock.ToString()
     Assert-GhostAgent 'agent tool broker has no path-based or process-execution fallback' (
         $agentToolSource -match 'Get-GhostWorkspaceListing' -and
@@ -167,6 +181,225 @@ try {
         $agentToolSource -match 'Search-GhostWorkspaceText' -and
         $agentToolSource -notmatch '\b(Get-Content|Get-ChildItem|Select-String|Invoke-Expression|Start-Process)\b'
     )
+
+    $script:TestRecoveryRoot = Join-Path $script:FixtureRoot 'edit-recovery'
+    [void][System.IO.Directory]::CreateDirectory($script:TestRecoveryRoot)
+    $expiredRecoveryPath = Join-Path $script:TestRecoveryRoot 'expired-transaction'
+    [void][System.IO.Directory]::CreateDirectory($expiredRecoveryPath)
+    [System.IO.File]::WriteAllText((Join-Path $expiredRecoveryPath 'manifest.json'), '{}', [System.Text.UTF8Encoding]::new($false))
+    [System.IO.Directory]::SetLastWriteTimeUtc($expiredRecoveryPath, [DateTime]::UtcNow.AddDays(-8))
+    $script:GhostWorkspaceTestSeam = {
+        param($Stage, $Data)
+        if ($Stage -eq 'RecoveryRoot') {
+            $Data.RecoveryRoot = $script:TestRecoveryRoot
+        }
+    }.GetNewClosure()
+
+    $editWorkspacePath = Join-Path $script:FixtureRoot 'edit-approved'
+    [void][System.IO.Directory]::CreateDirectory((Join-Path $editWorkspacePath 'src'))
+    $editFilePath = Join-Path $editWorkspacePath 'src\app.ps1'
+    [System.IO.File]::WriteAllText($editFilePath, "Write-Output 'before'`n", [System.Text.UTF8Encoding]::new($false))
+    $editWorkspace = New-GhostWorkspaceContext -Path $editWorkspacePath
+    $editRootHandle = $script:GhostWorkspaceSessions[$editWorkspace.WorkspaceId].RootHandle
+    $editObservation = [pscustomobject]@{ Count = 0; Preview = $null }
+    $approveEdit = {
+        param($Preview)
+        $editObservation.Count++
+        $editObservation.Preview = $Preview
+        return $true
+    }.GetNewClosure()
+    $editMock = New-GhostAgentMockTransport -Responses @(
+        (New-GhostAgentToolResponse -ToolCalls @((New-GhostAgentEditToolCall -Changes @(
+            [pscustomobject]@{ path = 'src\app.ps1'; content = "Write-Output 'after'`n" }
+        ) -Id 'call_edit_approved'))),
+        (New-GhostAgentFinalResponse 'The approved edit changed app.ps1.')
+    )
+    $editTask = Invoke-GhostAgentLoop -ApiKey 'test-only-key' -Request 'Change the output in app.ps1.' -Workspace $editWorkspace -Transport $editMock.Transport -EditApproval $approveEdit
+    $editHandoff = ConvertFrom-Json -InputObject $editMock.Requests[1].Body
+    $editToolResult = @($editHandoff.messages | Where-Object { $_.role -eq 'tool' })[0]
+    $editWorkspaceRoot = $editWorkspacePath
+    Close-GhostWorkspaceContext -Workspace $editWorkspace
+    $recoveryAcl = Get-Acl -LiteralPath $script:TestRecoveryRoot
+    $recoveryRules = @($recoveryAcl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+    $currentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    Assert-GhostAgent 'approved edit preview displays the complete changed target and requires one explicit approval' (
+        $editTask.State -eq 'COMPLETED' -and
+        $editObservation.Count -eq 1 -and
+        $editObservation.Preview.Diff -match '--- a/src\\app.ps1'
+    )
+    Assert-GhostAgent 'approved edit is applied, verified and retained for recovery' (
+        [System.IO.File]::ReadAllText($editFilePath) -eq "Write-Output 'after'`n" -and
+        $editToolResult.content -match '"status":"applied"' -and
+        [System.IO.Directory]::GetDirectories($script:TestRecoveryRoot).Count -gt 0
+    )
+    Assert-GhostAgent 'recovery store disables inherited ACLs and grants entries only to the current user' (
+        $recoveryAcl.AreAccessRulesProtected -and
+        $recoveryRules.Count -gt 0 -and
+        @($recoveryRules | Where-Object { $_.IdentityReference -ne $currentUserSid }).Count -eq 0
+    )
+    Assert-GhostAgent 'recovery transactions older than seven days are removed before a new transaction' (
+        -not [System.IO.Directory]::Exists($expiredRecoveryPath)
+    )
+    Assert-GhostAgent 'approved edit disposes handles and staging files' (
+        @([System.IO.Directory]::GetFiles((Join-Path $editWorkspaceRoot 'src')) | Where-Object { [System.IO.Path]::GetFileName($_) -like '.ghostzero-*' }).Count -eq 0 -and
+        $editRootHandle.IsClosed
+    )
+    Assert-GhostAgent 'edit state machine requires an explicit approval transition' (
+        $editTask.StateHistory -contains 'AWAITING_EDIT_APPROVAL' -and
+        $editTask.StateHistory -contains 'TOOL_EXECUTION'
+    )
+    Assert-GhostAgent 'absolute recovery location is not handed back to the model' (
+        $editToolResult.content -notmatch [regex]::Escape($script:TestRecoveryRoot)
+    )
+
+    $newFilePath = Join-Path $editWorkspacePath 'src\created.ps1'
+    $newFileWorkspace = New-GhostWorkspaceContext -Path $editWorkspacePath
+    $newFileMock = New-GhostAgentMockTransport -Responses @(
+        (New-GhostAgentToolResponse -ToolCalls @((New-GhostAgentEditToolCall -Changes @(
+            [pscustomobject]@{ path = 'src\created.ps1'; content = "Write-Output 'created'`n" }
+        )))),
+        (New-GhostAgentFinalResponse 'The new file was created with approval.')
+    )
+    $newFileTask = Invoke-GhostAgentLoop -ApiKey 'test-only-key' -Request 'Create created.ps1.' -Workspace $newFileWorkspace -Transport $newFileMock.Transport -EditApproval $approveEdit
+    $newFileHandoff = ConvertFrom-Json -InputObject $newFileMock.Requests[1].Body
+    $newFileToolResult = @($newFileHandoff.messages | Where-Object { $_.role -eq 'tool' })[0]
+    Close-GhostWorkspaceContext -Workspace $newFileWorkspace
+    $newFileContent = if ([System.IO.File]::Exists($newFilePath)) { [System.IO.File]::ReadAllText($newFilePath) } else { '<missing>' }
+    Assert-GhostAgent 'approved edit can atomically create an eligible new file' (
+        $newFileTask.State -eq 'COMPLETED' -and
+        $newFileContent -eq "Write-Output 'created'`n" -and
+        $newFileToolResult.content -match '"status":"applied"'
+    )
+
+    $noApproval = Invoke-GhostAgentScenario -Name 'edit-no-approval' -Responses @(
+        (New-GhostAgentToolResponse -ToolCalls @((New-GhostAgentEditToolCall -Changes @(
+            [pscustomobject]@{ path = 'not-created.ps1'; content = 'unapproved' }
+        )))),
+        (New-GhostAgentFinalResponse 'The edit was not authorized.')
+    )
+    $noApprovalHandoff = ConvertFrom-Json -InputObject $noApproval.Mock.Requests[1].Body
+    Assert-GhostAgent 'missing edit approval cannot write a file or enter the approval state' (
+        $noApproval.Task.State -eq 'COMPLETED' -and
+        $noApproval.Task.StateHistory -notcontains 'AWAITING_EDIT_APPROVAL' -and
+        -not [System.IO.File]::Exists((Join-Path $noApproval.WorkspacePath 'not-created.ps1')) -and
+        $noApproval.AdapterActions -eq 0 -and
+        @($noApprovalHandoff.messages | Where-Object { $_.role -eq 'tool' })[0].content -match '"status":"error"'
+    )
+
+    $declinedPath = Join-Path $editWorkspacePath 'declined.ps1'
+    [System.IO.File]::WriteAllText($declinedPath, "Write-Output 'unchanged'`n", [System.Text.UTF8Encoding]::new($false))
+    $declinedWorkspace = New-GhostWorkspaceContext -Path $editWorkspacePath
+    $declineEdit = { param($Preview) return $false }
+    $declinedMock = New-GhostAgentMockTransport -Responses @(
+        (New-GhostAgentToolResponse -ToolCalls @((New-GhostAgentEditToolCall -Changes @(
+            [pscustomobject]@{ path = 'declined.ps1'; content = "Write-Output 'changed'`n" }
+        )))),
+        (New-GhostAgentFinalResponse 'The proposed edit was declined.')
+    )
+    $declinedTask = Invoke-GhostAgentLoop -ApiKey 'test-only-key' -Request 'Edit declined.ps1.' -Workspace $declinedWorkspace -Transport $declinedMock.Transport -EditApproval $declineEdit
+    Close-GhostWorkspaceContext -Workspace $declinedWorkspace
+    Assert-GhostAgent 'declining an edit preserves the original file and returns a not-applied result' (
+        [System.IO.File]::ReadAllText($declinedPath) -eq "Write-Output 'unchanged'`n" -and
+        $declinedTask.State -eq 'COMPLETED' -and
+        $declinedMock.Requests.Count -eq 2
+    )
+
+    $stalePath = Join-Path $editWorkspacePath 'stale.ps1'
+    [System.IO.File]::WriteAllText($stalePath, "Write-Output 'original'`n", [System.Text.UTF8Encoding]::new($false))
+    $staleWorkspace = New-GhostWorkspaceContext -Path $editWorkspacePath
+    $staleApproval = {
+        param($Preview)
+        [System.IO.File]::WriteAllText($stalePath, "Write-Output 'concurrent'`n", [System.Text.UTF8Encoding]::new($false))
+        return $true
+    }.GetNewClosure()
+    $staleTask = Invoke-GhostAgentLoop -ApiKey 'test-only-key' -Request 'Edit stale.ps1.' -Workspace $staleWorkspace -Transport (
+        New-GhostAgentMockTransport -Responses @(
+            (New-GhostAgentToolResponse -ToolCalls @((New-GhostAgentEditToolCall -Changes @(
+                [pscustomobject]@{ path = 'stale.ps1'; content = "Write-Output 'agent'`n" }
+            )))),
+            (New-GhostAgentFinalResponse 'The edit was stopped because the target changed.')
+        )
+    ).Transport -EditApproval $staleApproval
+    Close-GhostWorkspaceContext -Workspace $staleWorkspace
+    Assert-GhostAgent 'concurrent changes after preview prevent replacing the new file contents' (
+        $staleTask.State -eq 'COMPLETED' -and
+        [System.IO.File]::ReadAllText($stalePath) -eq "Write-Output 'concurrent'`n"
+    )
+
+    $rollbackA = Join-Path $editWorkspacePath 'first.ps1'
+    $rollbackB = Join-Path $editWorkspacePath 'second.ps1'
+    [System.IO.File]::WriteAllText($rollbackA, "Write-Output 'first-old'`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($rollbackB, "Write-Output 'second-old'`n", [System.Text.UTF8Encoding]::new($false))
+    $rollbackObservation = [pscustomobject]@{ Path = $rollbackB }
+    $script:GhostWorkspaceTestSeam = {
+        param($Stage, $Data)
+        if ($Stage -eq 'RecoveryRoot') {
+            $Data.RecoveryRoot = $script:TestRecoveryRoot
+        }
+        elseif ($Stage -eq 'BeforeEditReplace') {
+            if ($Data.RelativePath -eq 'second.ps1') {
+                [System.IO.File]::WriteAllText($rollbackObservation.Path, "Write-Output 'second-concurrent'`n", [System.Text.UTF8Encoding]::new($false))
+            }
+        }
+    }.GetNewClosure()
+    $rollbackWorkspace = New-GhostWorkspaceContext -Path $editWorkspacePath
+    $rollbackMock = New-GhostAgentMockTransport -Responses @(
+        (New-GhostAgentToolResponse -ToolCalls @((New-GhostAgentEditToolCall -Changes @(
+            [pscustomobject]@{ path = 'first.ps1'; content = "Write-Output 'first-new'`n" },
+            [pscustomobject]@{ path = 'second.ps1'; content = "Write-Output 'second-new'`n" }
+        )))),
+        (New-GhostAgentFinalResponse 'The transaction was rolled back.')
+    )
+    $rollbackTask = Invoke-GhostAgentLoop -ApiKey 'test-only-key' -Request 'Update both files.' -Workspace $rollbackWorkspace -Transport $rollbackMock.Transport -EditApproval $approveEdit
+    $rollbackHandoff = ConvertFrom-Json -InputObject $rollbackMock.Requests[1].Body
+    $rollbackToolResult = @($rollbackHandoff.messages | Where-Object { $_.role -eq 'tool' })[0]
+    Close-GhostWorkspaceContext -Workspace $rollbackWorkspace
+    Assert-GhostAgent 'a stale second target triggers a reported rollback' ($rollbackToolResult.content -match '"status":"rolled_back"')
+    Assert-GhostAgent 'rollback restores the first file but preserves the competing second-file change' (
+        [System.IO.File]::ReadAllText($rollbackA) -eq "Write-Output 'first-old'`n" -and
+        [System.IO.File]::ReadAllText($rollbackB) -eq "Write-Output 'second-concurrent'`n"
+    )
+    Assert-GhostAgent 'rolled-back edit removes leftover staging files' (
+        @([System.IO.Directory]::GetFiles($editWorkspacePath) | Where-Object { [System.IO.Path]::GetFileName($_) -like '.ghostzero-*' }).Count -eq 0
+    )
+
+    $cancelFirst = Join-Path $editWorkspacePath 'cancel-first.ps1'
+    $cancelSecond = Join-Path $editWorkspacePath 'cancel-second.ps1'
+    [System.IO.File]::WriteAllText($cancelFirst, "Write-Output 'cancel-first-old'`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($cancelSecond, "Write-Output 'cancel-second-old'`n", [System.Text.UTF8Encoding]::new($false))
+    $cancelDuringEdit = [System.Threading.CancellationTokenSource]::new()
+    $script:GhostWorkspaceTestSeam = {
+        param($Stage, $Data)
+        if ($Stage -eq 'RecoveryRoot') {
+            $Data.RecoveryRoot = $script:TestRecoveryRoot
+        }
+        elseif ($Stage -eq 'BeforeEditReplace' -and $Data.RelativePath -eq 'cancel-second.ps1') {
+            $cancelDuringEdit.Cancel()
+        }
+    }.GetNewClosure()
+    $cancelEditWorkspace = New-GhostWorkspaceContext -Path $editWorkspacePath
+    $cancelEditRootHandle = $script:GhostWorkspaceSessions[$cancelEditWorkspace.WorkspaceId].RootHandle
+    $cancelEditMock = New-GhostAgentMockTransport -Responses @(
+        (New-GhostAgentToolResponse -ToolCalls @((New-GhostAgentEditToolCall -Changes @(
+            [pscustomobject]@{ path = 'cancel-first.ps1'; content = "Write-Output 'cancel-first-new'`n" },
+            [pscustomobject]@{ path = 'cancel-second.ps1'; content = "Write-Output 'cancel-second-new'`n" }
+        )))),
+        (New-GhostAgentFinalResponse 'This response must not be requested after cancellation.')
+    )
+    $cancelEditTask = Invoke-GhostAgentLoop -ApiKey 'test-only-key' -Request 'Update both files.' -Workspace $cancelEditWorkspace -CancellationToken $cancelDuringEdit.Token -Transport $cancelEditMock.Transport -EditApproval $approveEdit
+    Close-GhostWorkspaceContext -Workspace $cancelEditWorkspace
+    $cancelDuringEdit.Dispose()
+    Assert-GhostAgent 'cancellation during commit rolls back applied files and stops later model requests' (
+        $cancelEditTask.State -eq 'CANCELLED' -and
+        $cancelEditTask.ModelCalls -eq 1 -and
+        $cancelEditMock.Requests.Count -eq 1 -and
+        [System.IO.File]::ReadAllText($cancelFirst) -eq "Write-Output 'cancel-first-old'`n" -and
+        [System.IO.File]::ReadAllText($cancelSecond) -eq "Write-Output 'cancel-second-old'`n" -and
+        $cancelEditRootHandle.IsClosed -and
+        @([System.IO.Directory]::GetFiles($editWorkspacePath) | Where-Object { [System.IO.Path]::GetFileName($_) -like '.ghostzero-*' }).Count -eq 0
+    )
+
+    $script:GhostWorkspaceTestSeam = $null
 
     $eightCalls = @()
     for ($index = 0; $index -lt 7; $index++) {
@@ -235,6 +468,10 @@ try {
         @{
             Name = 'wrong argument type'
             Call = New-GhostAgentToolCall 'list_files' '{"path":".","recurse":"true"}'
+        },
+        @{
+            Name = 'edit change has an unexpected field'
+            Call = New-GhostAgentToolCall 'propose_edit' '{"changes":[{"path":"new.ps1","content":"safe","approved":true}]}'
         }
     )
     foreach ($case in $invalidCases) {
